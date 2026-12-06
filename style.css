@@ -114,9 +114,11 @@ body {
 }
 #sheet-open:active { background: #274b77; }
 
-/* ---------- 全画面シート：木目の一枚板 ---------- */
+/* ---------- シート：木目の一枚板。高さは内容に合わせて下から開く（空の木目を広げない） ---------- */
 #sheet {
-  position: fixed; inset: 0; z-index: 20;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  max-height: 92vh; max-height: 92dvh;
+  border-top: 6px solid #54381e;
   display: flex; flex-direction: column;
   color: #2b1c10;
   background-color: #a07a4c;
@@ -150,7 +152,7 @@ body {
 }
 .sheet-tab.active { background: #fffbee; color: #1d3557; }
 #sheet-body {
-  flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
 }
 .tab-page.hidden { display: none; }
@@ -231,6 +233,14 @@ div.tag { cursor: default; }
 }
 .vol-label input[type="range"] { height: 36px; width: 120px; }
 .credit-row .tag-note { font-size: 13px; font-weight: 500; }
+
+/* 屋台のメニュー：板に直接書く掲示 */
+.menu-title {
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+  font-size: 20px; font-weight: 800; color: #fffbee;
+  text-shadow: 0 1px 0 rgba(43, 28, 16, 0.5);
+  padding-top: 10px; border-top: 2px solid rgba(84, 56, 26, 0.5);
+}
 
 @media (max-width: 360px) {
   #ui-dopa { font-size: 38px; }

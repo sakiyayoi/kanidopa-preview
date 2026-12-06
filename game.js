@@ -378,7 +378,7 @@ function blobShadowTexture() {
    出典・ライセンス・検証結果は assets/SOURCE.md（「Red Crab」Mint、CC0 1.0）。
    モデルは静的（アニメーションなし）なので、移動は体全体の横揺れ・上下動・首振りで補う。
    読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
-const CRAB_BASE_WIDTH = 1.0;    // 通常カニの目標の幅（ワールド単位）。画面幅（約11.5）の約1/11
+const CRAB_BASE_WIDTH = 0.45;   // 通常カニの目標の幅（ワールド単位）。屋台幅3.3の約1/7（仕様上限は屋台幅の1/6=0.55。個体差最大1.2倍でも0.54に収まる）
 const CRAB_NATIVE_WIDTH = 1.89; // GLB実測の幅（assets/SOURCE.md の検証値）
 let crabProto = null;
 let crabLoadFailed = false;
@@ -410,13 +410,16 @@ function makeCrab(kind) {
   const model = crabProto.clone(true);
   // 原型は原点が体の中心（Y実測 -0.709〜+0.715）。足元が y=0 に来るよう持ち上げる
   model.position.y = 0.715;
-  // 個体差：色調シフト（テクスチャは共有し、マテリアルの色だけ個体ごとに変える）
-  const tint = new THREE.Color(isGold ? 0xffc23d : isBoss ? 0xb98a72 : 0xffffff);
-  if (!isGold && !isBoss) tint.offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.16, (rand() - 0.5) * 0.08);
+  // 個体差：色違いが一目で分かる強さで付ける（v3の微弱な色調シフトはテクスチャ色に埋もれて判別できなかった）。
+  // マテリアルは個体ごとに複製済みなので、色乗算を赤〜橙〜茶〜深紅のパレットから明確に変え、
+  // さらに emissive に同色を微量混ぜて、テクスチャの色に埋もれず色の違いが残るようにする。
+  const CRAB_TINTS = [0xffffff, 0xff9a52, 0xe2603c, 0xb97a4e, 0x9c2b1e, 0xffc38a, 0xd84f26];
+  const tint = new THREE.Color(isGold ? 0xffc23d : isBoss ? 0xb98a72 : CRAB_TINTS[Math.floor(rand() * CRAB_TINTS.length)]);
   model.traverse((o) => {
     if (o.isMesh) {
       o.material = o.material.clone();
       o.material.color.copy(tint);
+      if (!isGold && o.material.emissive) o.material.emissive.copy(tint).multiplyScalar(0.14);
       if (isGold) { o.material.metalness = 0.65; o.material.roughness = 0.3; }
       o.castShadow = true;
       o.userData.crabRoot = group;
@@ -448,8 +451,8 @@ function makeCrab(kind) {
     pole.position.set(0, 1.32, -0.1); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：スケール0.85〜1.15（仕様）。ボスは1.5倍でも屋台（幅3.3）より小さい
-  const variation = 0.85 + rand() * 0.3;
+  // 個体差：スケール0.8〜1.2（色の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
+  const variation = 0.8 + rand() * 0.4;
   const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
@@ -722,9 +725,12 @@ function spawnCrab(kind) {
   const hp = kind === 'boss' ? bossMaxHp() : 1;
   const crab = {
     group, kind, hp, maxHp: hp,
-    speed: (fromLeft ? 1 : -1) * (0.55 + Math.random() * 0.6) * (kind === 'boss' ? 0.45 : 1),
+    speed: (fromLeft ? 1 : -1) * (0.4 + Math.random() * 0.4) * (kind === 'boss' ? 0.5 : 1),
     phase: Math.random() * Math.PI * 2,
     boss: kind === 'boss',
+    // 断続移動の状態（進む／止まる）。vel は実効速度で、目標速度へなだらかに寄せる
+    moving: true, vel: 0, stateT: 0.4 + Math.random() * 0.6,
+    baseYaw: group.rotation.y,
   };
   // タップ判定の追跡用：全メッシュから個体へ辿れるようにする
   group.traverse((o) => { if (o.isMesh && !o.userData.noHit) o.userData.crabRef = crab; });
@@ -1038,12 +1044,13 @@ function pickCrab(clientX, clientY) {
   const v = new THREE.Vector3();
   let best = null, bestD = Infinity;
   crabs.forEach((c) => {
-    v.copy(c.group.position); v.y += 0.5; v.project(camera);
+    v.copy(c.group.position); v.y += 0.3; v.project(camera);
     if (v.z > 1) return;
     const sx = (v.x * 0.5 + 0.5) * rect.width;
     const sy = (-v.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - px, sy - py);
-    const threshold = Math.max(72, 180 * (c.group.userData.baseScale || 0.53)); // px：指で狙える広さ。本体より少しだけ広く
+    // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する
+    const threshold = Math.max(105, 460 * (c.group.userData.baseScale || 0.24));
     if (d < threshold && d < bestD) { bestD = d; best = c; }
   });
   return best;
@@ -1095,20 +1102,36 @@ function loop(t) {
     spawnCrab(kind);
   }
 
-  // カニの移動：モデルは静的なので、体全体の横揺れ・上下動・首振りで横歩きを表す
+  // カニの移動：静的モデルで脚は動かせないので、連続移動をやめて断続移動にする。
+  // 「数歩分を短く進んで止まる」を繰り返し、進む瞬間は体が前後に小さく揺れる（ロッキング）。
+  // 止まっている間は体の微動だけが残る。滑走して見えないことが目標（歩行アニメとは呼ばない）。
   crabs.forEach((c) => {
-    c.group.position.x += c.speed * dt;
-    c.phase += dt * (4 + Math.abs(c.speed) * 5);
-    const bob = Math.abs(Math.sin(c.phase)) * 0.05;
+    c.stateT -= dt;
+    if (c.stateT <= 0) {
+      c.moving = !c.moving;
+      c.stateT = c.moving ? 0.45 + Math.random() * 0.55 : 0.8 + Math.random() * 1.7;
+    }
+    const targetV = c.moving ? c.speed : 0;
+    c.vel += (targetV - c.vel) * Math.min(1, dt * 9); // 進み始めと止まり際をなだらかにする
+    c.group.position.x += c.vel * dt;
+    const moveK = Math.min(1, Math.abs(c.vel) / 0.45); // 0=停止 〜 1=移動中
+    c.phase += dt * (1.6 + moveK * 10);
+    const bob = Math.abs(Math.sin(c.phase)) * (0.008 + moveK * 0.035);
     c.group.position.y = bob;
-    c.group.rotation.z = Math.sin(c.phase) * 0.055;
-    c.group.rotation.y = Math.sin(c.phase * 0.45) * 0.14;
-    if (c.group.userData.model) c.group.userData.model.rotation.x = Math.sin(c.phase * 0.7) * 0.03;
+    // ロッキング：進む瞬間は前後に揺れ、止まればほぼ収まる
+    c.group.rotation.z = Math.sin(c.phase) * (0.012 + moveK * 0.085);
+    c.group.rotation.y = (c.baseYaw || 0) + Math.sin(c.phase * 0.45) * 0.13 * moveK;
+    if (c.group.userData.model) {
+      // 止まっている間の微動：体全体の小さな傾きと、呼吸のようなわずかな上下
+      c.group.userData.model.rotation.x = Math.sin(c.phase * 0.7) * 0.03 * moveK
+        + Math.sin(t / 1000 * 1.4 + c.phase) * 0.012 * (1 - moveK);
+      c.group.userData.model.position.y = 0.715 + Math.sin(t / 1000 * 1.1 + c.phase * 2) * 0.006 * (1 - moveK);
+    }
     if (c.group.userData.bossSign) c.group.userData.bossSign.rotation.y = -c.group.rotation.y;
     if (c.group.userData.blob) c.group.userData.blob.position.y = 0.02 - bob;
     // 端まで行ったら反転する（画面外へ消えて端に溜まらず、端で半分切れることもない）
-    if (c.group.position.x > FIELD_HALF) { c.group.position.x = FIELD_HALF; c.speed = -Math.abs(c.speed); }
-    if (c.group.position.x < -FIELD_HALF) { c.group.position.x = -FIELD_HALF; c.speed = Math.abs(c.speed); }
+    if (c.group.position.x > FIELD_HALF) { c.group.position.x = FIELD_HALF; c.speed = -Math.abs(c.speed); c.vel = Math.min(c.vel, 0); }
+    if (c.group.position.x < -FIELD_HALF) { c.group.position.x = -FIELD_HALF; c.speed = Math.abs(c.speed); c.vel = Math.max(c.vel, 0); }
   });
 
   // 環境の動き：雲が流れ、波の泡が往復し、海の筋が流れる
