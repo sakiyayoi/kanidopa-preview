@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>カニドパ！ ― カニが経済を回すゲーム</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="sign sign-main">
+      <div class="sign-title">カニドパ！</div>
+      <div class="sign-sub">カニ水産経済研究所・公認ゲーム</div>
+    </div>
+    <div class="sign sign-stat">
+      <div class="stat-label">ドパ</div>
+      <div class="stat-value" id="ui-dopa">0</div>
+      <div class="stat-sub"><span id="ui-persec">毎秒 0</span> ／ <span id="ui-mult">×1</span></div>
+    </div>
+    <div class="sign sign-stat">
+      <div class="stat-label">累計のカニ処理数</div>
+      <div class="stat-value" id="ui-popped">0 匹</div>
+      <div class="stat-sub" id="ui-nextboss">次の偉いカニまで あと 50 匹</div>
+    </div>
+    <div class="sign sign-stat" id="fever-sign">
+      <div class="stat-label">フィーバー会議まで</div>
+      <div class="stat-value" id="ui-fever">あと 25 連鎖</div>
+      <div class="stat-sub" id="ui-buff">バフなし（カニは通常勤務中）</div>
+    </div>
+  </header>
+
+  <main id="stage-wrap">
+    <canvas id="game-canvas"></canvas>
+    <div id="fever-banner" class="hidden">
+      <div class="fever-banner-inner">フィーバー会議 開催中</div>
+      <div class="fever-banner-sub">カニ全員が拍手しています（ハサミで）</div>
+    </div>
+    <div id="notice-board" class="hidden"></div>
+    <div id="feed"></div>
+  </main>
+
+  <aside id="panel">
+    <div class="panel-sign">
+      <div class="panel-title">強化の木札</div>
+      <div id="upgrades"></div>
+    </div>
+    <div class="panel-sign">
+      <div class="panel-title">カニ会議室（実績）</div>
+      <div id="achievements"></div>
+    </div>
+    <div class="panel-sign">
+      <div class="panel-title">事務所</div>
+      <div class="office-row">
+        <button id="btn-prestige" class="office-btn">転生する（カニとして生まれ直す）</button>
+        <div class="office-note" id="prestige-note">転生石 0 個 ／ 永久倍率 ×1.0</div>
+      </div>
+      <div class="office-row office-settings">
+        <button id="btn-mute" class="office-btn small">音：オン</button>
+        <label class="vol-label">音量 <input type="range" id="vol" min="0" max="100" value="32"></label>
+        <button id="btn-shake" class="office-btn small">揺れ：ふつう</button>
+        <button id="btn-full" class="office-btn small">全画面</button>
+      </div>
+      <div class="office-row">
+        <button id="btn-wipe" class="office-btn small danger">記録を全部消す</button>
+        <span class="office-note" id="save-state">保存：未保存</span>
+      </div>
+    </div>
+  </aside>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

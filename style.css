@@ -1,0 +1,127 @@
+/* カニドパ！ 独立版 ― 看板UI。グラデーション/ガラス/ネオンは使わない */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: #e8dcc0;
+  color: #1d3557;
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+#app { display: flex; flex-direction: column; min-height: 100vh; }
+
+/* ---------- 上の看板 ---------- */
+#topbar {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  padding: 10px 12px 4px;
+}
+.sign {
+  background: #fff3d6;
+  border: 3px solid #1d3557;
+  box-shadow: 5px 5px 0 #1d3557;
+  padding: 8px 14px 9px;
+  min-width: 170px;
+}
+.sign-main { background: #e6392b; color: #fff3d6; transform: rotate(-0.6deg); }
+.sign-title { font-size: 30px; font-weight: 900; letter-spacing: 2px; line-height: 1.1; }
+.sign-sub { font-size: 11px; font-weight: 700; margin-top: 2px; }
+.sign-stat { transform: rotate(0.4deg); }
+.sign-stat:nth-child(3) { transform: rotate(-0.3deg); }
+.stat-label { font-size: 11px; font-weight: 800; border-bottom: 2px solid #1d3557; padding-bottom: 2px; }
+.stat-value { font-size: 24px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.25; word-break: break-all; }
+.stat-sub { font-size: 12px; font-weight: 700; }
+#fever-sign.fever-on { background: #f2a007; }
+
+/* ---------- 舞台 ---------- */
+#stage-wrap {
+  position: relative;
+  margin: 8px 12px;
+  border: 3px solid #1d3557;
+  box-shadow: 6px 6px 0 #1d3557;
+  background: #f7e8c8;
+  height: 52vh; min-height: 320px;
+  overflow: hidden;
+  touch-action: none;
+}
+#game-canvas { display: block; width: 100%; height: 100%; }
+#fever-banner {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  pointer-events: none;
+}
+#fever-banner.hidden { display: none; }
+.fever-banner-inner {
+  background: #f2a007; color: #1d3557;
+  border: 4px solid #1d3557; box-shadow: 7px 7px 0 #1d3557;
+  font-size: clamp(26px, 6vw, 54px); font-weight: 900; letter-spacing: 3px;
+  padding: 10px 26px; transform: rotate(-1.2deg);
+}
+.fever-banner-sub {
+  margin-top: 10px; background: #fff3d6; border: 3px solid #1d3557;
+  font-size: 13px; font-weight: 800; padding: 3px 12px;
+}
+#notice-board {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%) rotate(-0.5deg);
+  background: #fff3d6; border: 3px solid #1d3557; box-shadow: 5px 5px 0 #1d3557;
+  font-weight: 800; font-size: 15px; padding: 8px 16px; max-width: 92%;
+  text-align: center; pointer-events: none; z-index: 5;
+}
+#notice-board.hidden { display: none; }
+#feed {
+  position: absolute; left: 10px; bottom: 8px; z-index: 4;
+  display: flex; flex-direction: column-reverse; gap: 4px;
+  pointer-events: none; max-width: 78%;
+}
+.feed-item {
+  background: #fff3d6; border: 2px solid #1d3557;
+  font-size: 12px; font-weight: 700; padding: 3px 9px;
+  box-shadow: 3px 3px 0 #1d3557;
+}
+
+/* ---------- 下のパネル ---------- */
+#panel { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 12px 18px; align-items: flex-start; }
+.panel-sign {
+  background: #fff3d6; border: 3px solid #1d3557; box-shadow: 5px 5px 0 #1d3557;
+  padding: 10px 12px; flex: 1 1 300px;
+}
+.panel-sign:nth-child(2) { transform: rotate(0.3deg); }
+.panel-title { font-size: 15px; font-weight: 900; border-bottom: 3px solid #e6392b; padding-bottom: 4px; margin-bottom: 8px; }
+
+.upgrade {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  width: 100%; text-align: left; cursor: pointer;
+  background: #fdf8ea; color: #1d3557;
+  border: 2px solid #1d3557; box-shadow: 3px 3px 0 #1d3557;
+  padding: 7px 10px; margin-bottom: 7px; font-family: inherit;
+}
+.upgrade:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #1d3557; }
+.upgrade.locked { opacity: 0.55; }
+.upgrade.cant { opacity: 0.75; }
+.upg-name { font-weight: 900; font-size: 14px; }
+.upg-lv { font-size: 11px; font-weight: 800; background: #1d3557; color: #fff3d6; padding: 1px 6px; margin-left: 6px; }
+.upg-desc { font-size: 11px; font-weight: 600; margin-top: 2px; }
+.upg-cost { font-weight: 900; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.ach {
+  font-size: 12px; font-weight: 700; padding: 4px 6px; border-bottom: 1px dashed #1d3557;
+}
+.ach.locked { opacity: 0.45; }
+.ach .ach-name { font-weight: 900; }
+
+.office-row { margin-bottom: 9px; }
+.office-btn {
+  cursor: pointer; font-family: inherit; font-weight: 900; font-size: 13px;
+  background: #e6392b; color: #fff3d6; border: 2px solid #1d3557;
+  box-shadow: 3px 3px 0 #1d3557; padding: 8px 12px;
+}
+.office-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #1d3557; }
+.office-btn.small { background: #fdf8ea; color: #1d3557; font-size: 12px; padding: 6px 9px; }
+.office-btn.danger { background: #fdf8ea; color: #b02a20; }
+.office-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vol-label { font-size: 12px; font-weight: 800; display: flex; align-items: center; gap: 5px; }
+.office-note { font-size: 12px; font-weight: 700; margin-top: 5px; }
+
+@media (max-width: 640px) {
+  .sign { min-width: 44%; flex: 1 1 44%; }
+  .sign-main { flex: 1 1 100%; }
+  #stage-wrap { height: 46vh; }
+  .stat-value { font-size: 20px; }
+}
