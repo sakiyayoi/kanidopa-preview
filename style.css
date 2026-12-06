@@ -1,171 +1,238 @@
-/* カニドパ！ 独立版 v2 ― スマホ縦画面ファーストの看板UI。
-   グラデーション/ガラス/ネオンは使わない。質感はSVGノイズの紙・木目テクスチャで出す */
+/* カニドパ！ v3 ― 設計正本：DESIGN_SPEC.md
+   画面は浜辺そのもの。地色の全面ベース、カード整列、オフセット影、クリーム地パネルは使わない。
+   UIの固有色は藍（#1D3557）の文字だけ。金はフィーバーと金カニの時だけ。
+   書体は2種まで：見出し＝Shippori Mincho B1（太い明朝）、本文＝Zen Kaku Gothic New。
+   文字は最小14px（注釈でも13pxを割らない）。 */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; height: 100%; }
 body {
-  background: #cdbd97;
   color: #1d3557;
-  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-family: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  overflow: hidden;
 }
-#app {
-  display: flex; flex-direction: column;
-  height: 100vh; height: 100dvh;
-  max-width: 520px; margin: 0 auto;
-  background: #e8dcc0;
-  border-left: 3px solid #1d3557; border-right: 3px solid #1d3557;
-}
+#app { height: 100vh; height: 100dvh; }
 
-/* 看板の質感（紙・塗料のムラ） */
-.sign, .panel-sign, .tab-btn, .fever-banner-inner, #notice-board, .feed-item {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.11 0 0 0 0 0.21 0 0 0 0 0.34 0 0 0 0.08 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+/* ---------- 舞台：画面いっぱいの浜辺 ---------- */
+#stage-wrap {
+  position: relative;
+  width: 100%; height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  background: #a8cddd; /* シーン描画までの間だけの空色（地色の全面ベースではない） */
 }
+#game-canvas { display: block; width: 100%; height: 100%; }
 
-/* ---------- 上の看板（縦画面：2列グリッドで幅と配分を揃える） ---------- */
-#topbar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding: calc(8px + env(safe-area-inset-top)) 10px 2px;
+/* ---------- 固定UI：ドパ残高だけ大きく ---------- */
+#hud {
+  position: absolute; top: 0; left: 0; right: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 0;
+  pointer-events: none; z-index: 6;
 }
-.sign {
-  background-color: #fff3d6;
-  border: 3px solid #1d3557;
-  box-shadow: 4px 4px 0 #1d3557, inset 0 0 0 2px rgba(29,53,87,0.12);
-  padding: 7px 12px 8px;
-  display: flex; flex-direction: column; justify-content: center;
-  min-width: 0;
+#hud-dopa-row {
+  display: flex; align-items: baseline; gap: 10px;
+  color: #1d3557;
+  text-shadow: 0 2px 0 rgba(255, 251, 238, 0.85), 0 0 14px rgba(255, 251, 238, 0.65);
 }
-.sign-main { background-color: #e6392b; color: #fff3d6; }
-.sign-title { font-size: 27px; font-weight: 900; letter-spacing: 2px; line-height: 1.1; }
-.sign-sub { font-size: 12px; font-weight: 700; margin-top: 2px; }
-.stat-label { font-size: 12px; font-weight: 800; border-bottom: 2px solid #1d3557; padding-bottom: 2px; }
-.stat-value { font-size: 32px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.2; word-break: break-all; }
-.stat-value-mid { font-size: 20px; }
-.stat-sub { font-size: 12px; font-weight: 700; line-height: 1.45; }
-#fever-sign.fever-on { background-color: #f2a007; }
+#hud-dopa-label { font-size: 17px; font-weight: 900; letter-spacing: 3px; }
+#ui-dopa {
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+  font-size: 44px; font-weight: 800; line-height: 1.05;
+  font-variant-numeric: tabular-nums; word-break: break-all;
+}
+#hud-sub {
+  margin-top: 2px;
+  font-size: 16px; font-weight: 700; color: #1d3557;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
+}
+#hud-sep { margin: 0 6px; }
+#ui-buff { margin-left: 10px; font-weight: 900; color: #8a5d00; }
+#ui-buff:empty { display: none; }
+
+/* ---------- フィーバー：箱ではなく文字そのものが祭り ---------- */
+#fever-banner {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none; z-index: 5;
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+  font-size: clamp(34px, 10vw, 58px); font-weight: 800; letter-spacing: 4px;
+  color: #b8860b;
+  -webkit-text-stroke: 2px #fffbee;
+  text-shadow: 0 3px 0 rgba(255, 251, 238, 0.9);
+  transform: rotate(-1.5deg);
+  text-align: center; padding: 0 12px;
+}
+#fever-banner.hidden { display: none; }
+
+/* ---------- お知らせ：上から下がる木の札（影は付けない） ---------- */
+#notice-board {
+  position: absolute; top: calc(96px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%) rotate(-0.6deg);
+  background: #8a6844;
+  color: #fffbee;
+  font-size: 15px; font-weight: 700; line-height: 1.5;
+  padding: 10px 18px; max-width: 92%;
+  text-align: center; pointer-events: none; z-index: 7;
+  border-top: 5px solid #6e5233;
+}
+#notice-board.hidden { display: none; }
+
+/* ---------- 実況：箱を持たない文字だけ ---------- */
+#feed {
+  position: absolute; left: 14px; bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 4; pointer-events: none; max-width: 86%;
+  display: flex; flex-direction: column-reverse; gap: 3px;
+}
+.feed-item {
+  font-size: 14px; font-weight: 700; color: #1d3557; line-height: 1.45;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 9px rgba(255, 251, 238, 0.7);
+}
 
 /* ---------- 横向き案内 ---------- */
 #rotate-hint {
   display: none;
-  margin: 6px 10px 0; padding: 8px 12px;
-  background: #1d3557; color: #fff3d6;
-  font-size: 13px; font-weight: 800; text-align: center;
-  border: 3px solid #1d3557; box-shadow: 4px 4px 0 rgba(29,53,87,0.4);
+  position: absolute; top: 38%; left: 50%; transform: translateX(-50%);
+  width: 88%; z-index: 8;
+  background: #1d3557; color: #fffbee;
+  font-size: 15px; font-weight: 700; text-align: center;
+  padding: 12px 10px;
 }
 @media (orientation: landscape) and (max-height: 540px) {
   #rotate-hint { display: block; }
 }
 
-/* ---------- 舞台（画面の主役：残り高さいっぱい） ---------- */
-#stage-wrap {
-  position: relative;
-  flex: 1 1 auto; min-height: 280px;
-  margin: 8px 10px;
-  border: 3px solid #1d3557;
-  box-shadow: 5px 5px 0 #1d3557;
-  background: #f7e8c8;
-  overflow: hidden;
-  touch-action: none;
+/* ---------- 暖簾ボタン：下端に垂れる藍の布 ---------- */
+#sheet-open {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 0; z-index: 6;
+  width: min(92%, 430px); min-height: 56px;
+  padding: 14px 10px calc(12px + env(safe-area-inset-bottom));
+  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 1px;
+  color: #fffbee; background: #1d3557;
+  border: none; border-top: 6px solid #14263e;
+  cursor: pointer;
 }
-#game-canvas { display: block; width: 100%; height: 100%; }
-#fever-banner {
-  position: absolute; inset: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  pointer-events: none;
-}
-#fever-banner.hidden { display: none; }
-.fever-banner-inner {
-  background-color: #f2a007; color: #1d3557;
-  border: 4px solid #1d3557; box-shadow: 6px 6px 0 #1d3557;
-  font-size: clamp(24px, 7vw, 40px); font-weight: 900; letter-spacing: 2px;
-  padding: 8px 20px; transform: rotate(-1.2deg); text-align: center;
-}
-.fever-banner-sub {
-  margin-top: 10px; background: #fff3d6; border: 3px solid #1d3557;
-  font-size: 13px; font-weight: 800; padding: 3px 12px;
-}
-#notice-board {
-  position: absolute; top: 10px; left: 50%; transform: translateX(-50%) rotate(-0.5deg);
-  background-color: #fff3d6; border: 3px solid #1d3557; box-shadow: 4px 4px 0 #1d3557;
-  font-weight: 800; font-size: 14px; padding: 8px 14px; max-width: 94%;
-  text-align: center; pointer-events: none; z-index: 5;
-}
-#notice-board.hidden { display: none; }
-#feed {
-  position: absolute; left: 8px; bottom: 8px; z-index: 4;
-  display: flex; flex-direction: column-reverse; gap: 4px;
-  pointer-events: none; max-width: 82%;
-}
-.feed-item {
-  background-color: #fff3d6; border: 2px solid #1d3557;
-  font-size: 12px; font-weight: 700; padding: 3px 9px;
-  box-shadow: 3px 3px 0 #1d3557;
-}
+#sheet-open:active { background: #274b77; }
 
-/* ---------- 下部タブ ---------- */
-#tab-bar { display: flex; gap: 8px; padding: 2px 10px 0; }
-.tab-btn {
-  flex: 1 1 0; min-height: 48px;
+/* ---------- 全画面シート：木目の一枚板 ---------- */
+#sheet {
+  position: fixed; inset: 0; z-index: 20;
+  display: flex; flex-direction: column;
+  color: #2b1c10;
+  background-color: #a07a4c;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(84, 56, 26, 0.55) 0 3px, transparent 3px 118px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='w'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.012 0.14' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.23 0 0 0 0 0.14 0 0 0 0 0.05 0 0 0 0.20 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23w)'/%3E%3C/svg%3E");
+  padding-top: env(safe-area-inset-top);
+}
+#sheet.hidden { display: none; }
+#sheet-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 4px;
+}
+#sheet-title {
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+  font-size: 26px; font-weight: 800; letter-spacing: 3px; color: #fffbee;
+  text-shadow: 0 2px 0 rgba(43, 28, 16, 0.55);
+}
+#sheet-close {
   font-family: inherit; font-size: 15px; font-weight: 900;
-  background-color: #fff3d6; color: #1d3557;
-  border: 3px solid #1d3557; box-shadow: 3px 3px 0 #1d3557;
-  cursor: pointer; padding: 8px 4px;
+  min-height: 48px; padding: 10px 16px;
+  color: #fffbee; background: #1d3557; border: none; cursor: pointer;
 }
-.tab-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #1d3557; }
-.tab-btn.active { background-color: #e6392b; color: #fff3d6; }
-
-/* ---------- 下部パネル（タブの中身：高さ統一・内部スクロール） ---------- */
-#panel {
-  height: 34vh; height: 34dvh; min-height: 180px;
-  padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+#sheet-close:active { background: #274b77; }
+#sheet-tabs { display: flex; gap: 10px; padding: 10px 16px 2px; }
+.sheet-tab {
+  flex: 1 1 0; min-height: 48px;
+  font-family: inherit; font-size: 16px; font-weight: 900;
+  color: #3a2413; background: #c49a63; border: none; cursor: pointer;
+  padding: 10px 4px;
 }
-.panel-sign {
-  background-color: #fff3d6; border: 3px solid #1d3557; box-shadow: 4px 4px 0 #1d3557;
-  padding: 10px 12px; height: 100%; overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+.sheet-tab.active { background: #fffbee; color: #1d3557; }
+#sheet-body {
+  flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
 }
 .tab-page.hidden { display: none; }
 
-.upgrade {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+/* 木札：紐で吊られた札。札ごとに箱の影や枠は付けず、板の上に直接並ぶ */
+.tag {
+  position: relative;
   width: 100%; text-align: left; cursor: pointer;
-  background: #fdf8ea; color: #1d3557;
-  border: 2px solid #1d3557; box-shadow: 3px 3px 0 #1d3557;
-  padding: 10px 12px; margin-bottom: 8px; font-family: inherit;
-  min-height: 52px;
+  font-family: inherit; color: #2b1c10;
+  background: #dcb87e;
+  border: none;
+  padding: 20px 14px 12px; margin-bottom: 14px;
+  min-height: 64px;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
 }
-.upgrade:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #1d3557; }
-.upgrade.locked { opacity: 0.6; }
-.upgrade.cant { opacity: 0.78; }
-.upg-name { font-weight: 900; font-size: 15px; }
-.upg-lv { font-size: 12px; font-weight: 800; background: #1d3557; color: #fff3d6; padding: 1px 6px; margin-left: 6px; }
-.upg-desc { font-size: 12px; font-weight: 600; margin-top: 2px; line-height: 1.5; }
-.upg-cost { font-weight: 900; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag::before { /* 吊り紐 */
+  content: ""; position: absolute; top: 0; left: 50%;
+  width: 2px; height: 12px; background: #5d4125;
+}
+.tag::after { /* 札の穴 */
+  content: ""; position: absolute; top: 11px; left: 50%;
+  width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%;
+  background: #a07a4c;
+}
+.tag:nth-child(odd) { transform: rotate(-0.4deg); }
+.tag:nth-child(even) { transform: rotate(0.35deg); }
+.tag:active { background: #e8cc96; }
+.tag.cant { opacity: 0.72; }
+.tag-name { font-size: 19px; font-weight: 900; }
+.tag-lv {
+  font-size: 13px; font-weight: 900; color: #fffbee; background: #1d3557;
+  padding: 2px 8px; margin-left: 8px; vertical-align: 2px;
+}
+.tag-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 3px; }
+.tag-cost { font-size: 18px; font-weight: 900; white-space: nowrap; font-variant-numeric: tabular-nums; }
+div.tag { cursor: default; }
 
-.ach {
-  font-size: 13px; font-weight: 700; padding: 7px 6px; border-bottom: 1px dashed #1d3557;
-  line-height: 1.55;
+/* 実績：板に直接書く行。未承認は赤い判子で示す */
+.ach-row {
+  position: relative;
+  padding: 12px 44px 12px 4px;
+  border-bottom: 2px solid rgba(84, 56, 26, 0.5);
 }
-.ach .ach-name { font-weight: 900; }
-.ach-silhouette { background: #1d3557; color: #1d3557; padding: 0 10px; user-select: none; }
-.ach-hint { font-weight: 600; }
+.ach-name {
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
+  font-size: 20px; font-weight: 800; color: #fffbee;
+  text-shadow: 0 1px 0 rgba(43, 28, 16, 0.5);
+}
+.ach-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 2px; color: #fffbee; }
+.ach-hint-main { font-size: 16px; font-weight: 700; line-height: 1.55; color: #fffbee; }
+.ach-stamp {
+  position: absolute; right: 2px; top: 12px;
+  font-size: 13px; font-weight: 900; color: #c22e22;
+  border: 2px solid #c22e22; padding: 2px 5px;
+  transform: rotate(8deg); background: rgba(255, 251, 238, 0.35);
+}
 
-.office-row { margin-bottom: 10px; }
-.office-btn {
-  cursor: pointer; font-family: inherit; font-weight: 900; font-size: 14px;
-  background: #e6392b; color: #fff3d6; border: 2px solid #1d3557;
-  box-shadow: 3px 3px 0 #1d3557; padding: 10px 14px;
-  min-height: 48px;
+/* 事務所：木札ボタンと注記 */
+.tag-row { margin-bottom: 16px; }
+.tag-btn {
+  position: relative; width: 100%;
+  font-family: inherit; font-size: 17px; font-weight: 900; color: #2b1c10;
+  background: #dcb87e; border: none; cursor: pointer;
+  padding: 16px 14px 12px; min-height: 56px; text-align: center;
 }
-.office-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #1d3557; }
-.office-btn.small { background: #fdf8ea; color: #1d3557; font-size: 13px; padding: 8px 12px; min-height: 44px; }
-.office-btn.danger { background: #fdf8ea; color: #b02a20; }
-.office-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.vol-label { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 6px; min-height: 44px; }
-.vol-label input[type="range"] { height: 32px; width: 110px; }
-.office-note { font-size: 13px; font-weight: 700; margin-top: 5px; line-height: 1.5; }
+.tag-btn::before {
+  content: ""; position: absolute; top: 0; left: 50%;
+  width: 2px; height: 10px; background: #5d4125;
+}
+.tag-btn:active { background: #e8cc96; }
+.tag-btn.small { font-size: 15px; min-height: 52px; width: auto; padding-left: 18px; padding-right: 18px; }
+.tag-btn.danger { color: #a02318; }
+.tag-settings { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.tag-note { font-size: 14px; font-weight: 700; line-height: 1.55; margin-top: 8px; color: #fffbee; }
+.vol-label {
+  font-size: 15px; font-weight: 700; color: #fffbee;
+  display: flex; align-items: center; gap: 8px; min-height: 48px;
+}
+.vol-label input[type="range"] { height: 36px; width: 120px; }
+.credit-row .tag-note { font-size: 13px; font-weight: 500; }
 
 @media (max-width: 360px) {
-  .sign-title { font-size: 23px; }
-  .stat-value { font-size: 27px; }
+  #ui-dopa { font-size: 38px; }
+  .tag-name { font-size: 18px; }
 }

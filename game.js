@@ -1,5 +1,7 @@
-'use strict';
-/* カニドパ！ 独立版 v2
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+/* カニドパ！ 独立版 v3
+   設計正本：DESIGN_SPEC.md。カニは本物の3Dモデル（assets/crab.glb、CC0）を使う。
    破壊連鎖インクリメンタル。カニが経済を回しています。本当です。 */
 
 // ================= 数値表示 =================
@@ -78,106 +80,106 @@ function saveSettings() {
   try { localStorage.setItem('kanidopa-settings', JSON.stringify(settings)); } catch (e) {}
 }
 
-// ================= 保存（保存層を一本化） =================
-/* バグ修正：保存可否は起動時に1回だけ実測で確定し、以後は変えない。
-   「済み」と「保存できません」が交互に出ることは構造的に起きない。
-   IndexedDBが使えない環境では localStorage に落とし、それも駄目なら「不可」を最初から表示する。 */
-let storageMode = null; // 'idb' | 'local' | 'none'（probeStorage で1回だけ決まる）
-let idbDb = null;
-function idbOpen() {
-  return new Promise((resolve, reject) => {
-    try {
-      const req = indexedDB.open('kanidopa-3d', 1);
-      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    } catch (e) { reject(e); }
-  });
-}
-function withTimeout(p, ms) {
-  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-}
-async function probeStorage() {
-  if (storageMode) return storageMode;
-  try {
-    const db = await withTimeout(idbOpen(), 2000);
-    await withTimeout(new Promise((resolve, reject) => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').put(1, '__probe__');
-      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
-    }), 2000);
-    idbDb = db;
-    storageMode = 'idb';
-    return storageMode;
-  } catch (e) { /* IndexedDBが使えない環境では次を試す */ }
-  try {
-    localStorage.setItem('kanidopa-probe', '1');
-    localStorage.removeItem('kanidopa-probe');
-    storageMode = 'local';
-    return storageMode;
-  } catch (e) { /* それも駄目なら保存不可 */ }
-  storageMode = 'none';
-  return storageMode;
-}
+// ================= 保存（localStorage同期書き込みを正とする） =================
+/* v2のバグ：IndexedDBのプローブ成功後に実書込みが失敗し、「保存：済み」と
+   「保存：失敗しました」が矛盾して表示され、再読み込みで進捗が消えた。
+   v3の方針：保存は localStorage への同期書き込みを正とする（書いた瞬間に成否が分かり、
+   読み戻し照合まで同期で完結する）。IndexedDBは補助ミラーで、表示の根拠にはしない。
+   保存は変更のたびに即時（タップ報酬・購入・転生）＋定期＋終了時に行う。 */
+const SAVE_KEY = 'kanidopa-save-v3';
+let saveHealthy = null; // 直近の保存結果（true/false）。表示はこれと実書込み結果だけで決める
 function setSaveState(t) {
   const el = document.getElementById('save-state');
   if (el) el.textContent = t;
 }
-async function saveGame() {
-  if (!S || !storageMode || storageMode === 'none') return;
+function saveGame() {
+  if (!S) return false;
   S.lastSeen = Date.now();
+  let ok = false;
   try {
-    if (storageMode === 'idb') {
-      if (!idbDb) idbDb = await idbOpen();
-      await new Promise((resolve, reject) => {
-        const tx = idbDb.transaction('kv', 'readwrite');
-        tx.objectStore('kv').put(JSON.parse(JSON.stringify(S)), 'main');
-        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
-      });
-    } else {
-      localStorage.setItem('kanidopa-save', JSON.stringify(S));
-    }
+    const payload = JSON.stringify(S);
+    localStorage.setItem(SAVE_KEY, payload);
+    ok = localStorage.getItem(SAVE_KEY) === payload; // 読み戻して一致を確かめる
+  } catch (e) { ok = false; }
+  saveHealthy = ok;
+  if (ok) {
     setSaveState('保存：済み（' + new Date().toLocaleTimeString('ja-JP') + '）');
-  } catch (e) {
-    // 可否の結論は覆さない。失敗は失敗としてだけ伝える
-    setSaveState('保存：失敗しました（自動で再試行します）');
+    mirrorToIdb();
+  } else {
+    setSaveState('保存：できません（この環境では開いている間だけ記録されます）');
   }
+  return ok;
+}
+// 補助ミラー：IndexedDB（失敗しても本保存と表示には影響させない）
+let idbDb = null;
+function mirrorToIdb() {
+  try {
+    if (!window.indexedDB) return;
+    const open = idbDb ? Promise.resolve(idbDb) : new Promise((resolve, reject) => {
+      const req = indexedDB.open('kanidopa-3d', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    open.then((db) => {
+      idbDb = db;
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(JSON.parse(JSON.stringify(S)), 'main');
+    }).catch(() => {});
+  } catch (e) { /* 補助なので黙ってよい */ }
+}
+function readIdbSave() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('kanidopa-3d', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction('kv', 'readonly');
+          const r = tx.objectStore('kv').get('main');
+          r.onsuccess = () => resolve(r.result || null);
+          r.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      };
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
 }
 async function loadGame() {
-  await probeStorage();
+  let data = null;
   try {
-    let data = null;
-    if (storageMode === 'idb' && idbDb) {
-      data = await new Promise((resolve, reject) => {
-        const tx = idbDb.transaction('kv', 'readonly');
-        const r = tx.objectStore('kv').get('main');
-        r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
-      });
-    } else if (storageMode === 'local') {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) data = JSON.parse(raw);
+  } catch (e) { data = null; }
+  if (!data) { // v2の旧キーからの引き継ぎ
+    try {
       const raw = localStorage.getItem('kanidopa-save');
       if (raw) data = JSON.parse(raw);
-    }
-    if (data && data.v === 1) {
-      S = Object.assign(defaultState(), data);
-      S.upg = Object.assign(defaultState().upg, data.upg || {});
-      return true;
-    }
-  } catch (e) { /* 初回はここから */ }
+    } catch (e) { data = null; }
+  }
+  if (!data) data = await readIdbSave(); // 最後に補助ミラー
+  if (data && data.v === 1) {
+    S = Object.assign(defaultState(), data);
+    S.upg = Object.assign(defaultState().upg, data.upg || {});
+    return true;
+  }
   S = defaultState();
   return false;
 }
-async function wipeGame() {
+function wipeGame() {
+  try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('kanidopa-save'); } catch (e) {}
   try {
-    if (storageMode === 'idb' && idbDb) {
-      await new Promise((resolve) => {
-        const tx = idbDb.transaction('kv', 'readwrite');
-        tx.objectStore('kv').delete('main');
-        tx.oncomplete = resolve; tx.onerror = resolve;
-      });
+    if (window.indexedDB) {
+      const req = indexedDB.open('kanidopa-3d', 1);
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').delete('main');
+        } catch (e) {}
+      };
     }
-    if (storageMode === 'local') localStorage.removeItem('kanidopa-save');
   } catch (e) {}
-  setSaveState(storageMode === 'none' ? '保存：この環境では保存できません' : '保存：未保存');
+  setSaveState('保存：未保存');
 }
 
 // ================= 音（Web Audio 生成） =================
@@ -219,45 +221,6 @@ function canvasTex(w, h, draw, srgb) {
   const tex = new THREE.CanvasTexture(c);
   if (srgb !== false && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-// 甲羅：まだら模様＋粒状の凹凸＋横の節（溝）の陰影を描き込む。シードで個体差
-function crabTexture(seed) {
-  const rand = mulberry32(seed);
-  return canvasTex(512, 512, (g) => {
-    g.fillStyle = '#9c3524'; g.fillRect(0, 0, 512, 512);
-    // まだら模様（大きめの色ムラ）
-    const cols = ['#8a2a1e', '#ab4030', '#93321f', '#b5502f', '#7e241b', '#a03a28'];
-    for (let i = 0; i < 130; i++) {
-      g.fillStyle = cols[Math.floor(rand() * cols.length)];
-      g.globalAlpha = 0.16 + rand() * 0.22;
-      const r = 18 + rand() * 62;
-      g.beginPath(); g.ellipse(rand() * 512, rand() * 512, r, r * (0.5 + rand() * 0.6), rand() * 3.2, 0, Math.PI * 2); g.fill();
-    }
-    // 横の節（溝）：暗い帯を数本
-    g.globalAlpha = 1;
-    [0.24, 0.44, 0.64, 0.82].forEach((fy) => {
-      const y = fy * 512 + (rand() - 0.5) * 10;
-      g.fillStyle = 'rgba(70,16,10,0.5)';
-      g.fillRect(0, y, 512, 7 + rand() * 5);
-      g.fillStyle = 'rgba(255,205,170,0.20)';
-      g.fillRect(0, y + 9, 512, 4);
-    });
-    // 粒状の凹凸（細かい点描）
-    for (let i = 0; i < 5200; i++) {
-      const x = rand() * 512, y = rand() * 512;
-      g.fillStyle = rand() < 0.5 ? 'rgba(60,12,8,0.35)' : 'rgba(255,190,150,0.28)';
-      g.globalAlpha = 0.25 + rand() * 0.5;
-      g.fillRect(x, y, 1.6, 1.6);
-    }
-    // 白っぽい斑点（実在のカニの甲羅にある小斑）
-    g.globalAlpha = 1;
-    for (let i = 0; i < 260; i++) {
-      g.fillStyle = 'rgba(245,220,190,0.5)';
-      g.globalAlpha = 0.12 + rand() * 0.25;
-      g.beginPath(); g.arc(rand() * 512, rand() * 512, 1 + rand() * 2.4, 0, Math.PI * 2); g.fill();
-    }
-    g.globalAlpha = 1;
-  });
 }
 function signTexture(text, bg, fg) {
   return canvasTex(512, 160, (g) => {
@@ -410,165 +373,57 @@ function blobShadowTexture() {
   }, false);
 }
 
-// ================= カニの造形 =================
+// ================= カニの造形（本物の3Dモデル） =================
+/* カニはコード組み立てを廃止し、実在のglTFモデル（assets/crab.glb）を使う。
+   出典・ライセンス・検証結果は assets/SOURCE.md（「Red Crab」Mint、CC0 1.0）。
+   モデルは静的（アニメーションなし）なので、移動は体全体の横揺れ・上下動・首振りで補う。
+   読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
+const CRAB_BASE_WIDTH = 1.0;    // 通常カニの目標の幅（ワールド単位）。画面幅（約11.5）の約1/11
+const CRAB_NATIVE_WIDTH = 1.89; // GLB実測の幅（assets/SOURCE.md の検証値）
+let crabProto = null;
+let crabLoadFailed = false;
+function loadCrabModel() {
+  const loader = new GLTFLoader();
+  return new Promise((resolve) => {
+    let attempts = 0;
+    const tryLoad = () => {
+      attempts++;
+      loader.load('assets/crab.glb', (gltf) => {
+        crabProto = gltf.scene;
+        resolve(true);
+      }, undefined, () => {
+        if (attempts < 3) setTimeout(tryLoad, 1200);
+        else { crabLoadFailed = true; resolve(false); }
+      });
+    };
+    tryLoad();
+  });
+}
 let crabSeedCounter = Math.floor(Math.random() * 100000);
-function orientY(obj, dir) {
-  // +Y軸を dir へ向ける
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-  obj.quaternion.copy(q);
-}
-function makeClaw(side, shellMat, darkMat, group) {
-  const claw = new THREE.Group();
-  claw.position.set(side * 0.58, 0.44, 0.40);
-  // 腕（節のある2段）
-  const arm1 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.34, 10), darkMat);
-  arm1.position.set(side * 0.10, -0.05, 0.08); arm1.rotation.z = -side * 0.85; arm1.rotation.x = 0.35;
-  arm1.userData.crabRoot = group; claw.add(arm1);
-  const joint = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), shellMat);
-  joint.position.set(side * 0.24, -0.10, 0.20); joint.userData.crabRoot = group; claw.add(joint);
-  const arm2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.26, 10), darkMat);
-  arm2.position.set(side * 0.30, -0.08, 0.30); arm2.rotation.x = 1.0; arm2.rotation.z = -side * 0.3;
-  arm2.userData.crabRoot = group; claw.add(arm2);
-  // 掌部（平たく長い）
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.27, 18, 14), shellMat);
-  palm.scale.set(0.55, 0.68, 1.18); palm.position.set(side * 0.34, -0.06, 0.48);
-  palm.userData.crabRoot = group; claw.add(palm);
-  // 固定指（掌からまっすぐ伸びる）
-  const fixed = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.36, 10), shellMat);
-  fixed.scale.set(0.72, 1, 1); fixed.rotation.x = Math.PI / 2;
-  fixed.position.set(side * 0.34, -0.10, 0.86);
-  fixed.userData.crabRoot = group; claw.add(fixed);
-  // 可動指（付け根で開閉する）
-  const fingerPivot = new THREE.Group();
-  fingerPivot.position.set(side * 0.30, 0.06, 0.62);
-  const movable = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.32, 10), darkMat);
-  movable.scale.set(0.7, 1, 1); movable.rotation.x = Math.PI / 2;
-  movable.position.set(0, 0.01, 0.17);
-  movable.userData.crabRoot = group; fingerPivot.add(movable);
-  fingerPivot.userData.baseRotX = 0;
-  claw.add(fingerPivot);
-  group.add(claw);
-  return fingerPivot;
-}
-function makeLeg(side, idx, shellMatRef, darkMat, group) {
-  // 脚1対ぶん：股関節ピボット＋膝関節ピボットを返す（歩行アニメ用）
-  const sizeMul = [1.0, 0.95, 0.9, 0.78][idx];
-  const zPos = [0.34, 0.10, -0.14, -0.38][idx];
-  const pivot = new THREE.Group();
-  pivot.position.set(side * 0.52, 0.46, zPos);
-  const L1 = 0.52 * sizeMul, L2 = 0.5 * sizeMul, L3 = 0.28 * sizeMul;
-  // 基節（短く太い付け根）
-  const coxa = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.2, 8), darkMat);
-  coxa.rotation.z = -side * 1.25; coxa.position.set(side * 0.07, 0.03, 0);
-  coxa.userData.crabRoot = group; pivot.add(coxa);
-  // 長節（外へ・少し上へ）
-  const dir1 = new THREE.Vector3(side * 0.85, 0.5, 0).normalize();
-  const merus = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.06, L1, 8), darkMat);
-  orientY(merus, dir1);
-  merus.position.copy(dir1.clone().multiplyScalar(L1 / 2)).add(new THREE.Vector3(side * 0.12, 0.05, 0));
-  merus.userData.crabRoot = group; pivot.add(merus);
-  // 膝関節
-  const knee = new THREE.Group();
-  knee.position.copy(dir1.clone().multiplyScalar(L1)).add(new THREE.Vector3(side * 0.12, 0.05, 0));
-  pivot.add(knee);
-  const kneeBall = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), shellMatRef);
-  kneeBall.userData.crabRoot = group; knee.add(kneeBall);
-  // 前節（外へ・下へ）
-  const dir2 = new THREE.Vector3(side * 0.55, -0.83, 0).normalize();
-  const propodus = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.042, L2, 8), darkMat);
-  orientY(propodus, dir2);
-  propodus.position.copy(dir2.clone().multiplyScalar(L2 / 2));
-  propodus.userData.crabRoot = group; knee.add(propodus);
-  // 指節（爪先：下向きの細い錐）
-  const anklePos = dir2.clone().multiplyScalar(L2);
-  const dir3 = new THREE.Vector3(side * 0.2, -0.98, 0).normalize();
-  const dactyl = new THREE.Mesh(new THREE.ConeGeometry(0.028, L3, 8), darkMat);
-  orientY(dactyl, dir3); // 錐の先端（+Y側）を下向き方向へ
-  dactyl.position.copy(anklePos).add(dir3.clone().multiplyScalar(L3 / 2));
-  dactyl.userData.crabRoot = group; knee.add(dactyl);
-  group.add(pivot);
-  return { pivot, knee, side, off: ((idx + (side > 0 ? 0 : 1)) % 2) * Math.PI + idx * 0.35 };
-}
 function makeCrab(kind) {
+  if (!crabProto) return null;
   const seed = ++crabSeedCounter * 7919 + (kind === 'boss' ? 131 : kind === 'gold' ? 57 : 0);
   const rand = mulberry32(seed);
-  const group = new THREE.Group();
   const isGold = kind === 'gold';
   const isBoss = kind === 'boss';
-  const tex = crabTexture(seed);
-  const shellMat = new THREE.MeshStandardMaterial({
-    map: tex, bumpMap: tex, bumpScale: 0.6,
-    color: isGold ? 0xd9a419 : (isBoss ? 0x9a6a58 : 0xffffff),
-    roughness: isGold ? 0.34 : 0.42, metalness: isGold ? 0.55 : 0.08,
+  const group = new THREE.Group();
+  const model = crabProto.clone(true);
+  // 原型は原点が体の中心（Y実測 -0.709〜+0.715）。足元が y=0 に来るよう持ち上げる
+  model.position.y = 0.715;
+  // 個体差：色調シフト（テクスチャは共有し、マテリアルの色だけ個体ごとに変える）
+  const tint = new THREE.Color(isGold ? 0xffc23d : isBoss ? 0xb98a72 : 0xffffff);
+  if (!isGold && !isBoss) tint.offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.16, (rand() - 0.5) * 0.08);
+  model.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      o.material.color.copy(tint);
+      if (isGold) { o.material.metalness = 0.65; o.material.roughness = 0.3; }
+      o.castShadow = true;
+      o.userData.crabRoot = group;
+    }
   });
-  if (!isGold && !isBoss) shellMat.color.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.18, (rand() - 0.5) * 0.09);
-  const darkMat = new THREE.MeshStandardMaterial({
-    map: tex, color: isGold ? 0xb8892a : 0x8a4638, roughness: 0.5, metalness: isGold ? 0.45 : 0.05,
-  });
-  const paleMat = new THREE.MeshStandardMaterial({ color: isGold ? 0xe8cc8a : 0xd9c6a8, roughness: 0.85 });
-
-  // 甲羅：幅広・扁平（実在のカニの比率：幅≒奥行きの1.5倍）
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.62, 28, 20), shellMat);
-  shell.scale.set(1.35, 0.5, 0.88); shell.position.y = 0.52;
-  shell.userData.crabRoot = group;
-  group.add(shell);
-  // 甲羅の横の節（溝）：帯を3本、甲羅の曲面に沿わせる
-  [-0.26, 0.03, 0.30].forEach((z) => {
-    const s = Math.sqrt(Math.max(0.25, 1 - Math.pow(z / 0.55, 2)));
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.605, 0.016, 8, 40), darkMat);
-    band.scale.set(1.35 * s, 0.5 * s, 1);
-    band.position.set(0, 0.52, z);
-    band.userData.crabRoot = group;
-    group.add(band);
-  });
-  // 縁の棘（前側面の鋸歯）：前縁〜側縁に並べる
-  const spineAngles = [-1.25, -0.95, -0.65, -0.35, -0.17, 0, 0.17, 0.35, 0.65, 0.95, 1.25];
-  spineAngles.forEach((a) => {
-    const front = Math.abs(a) < 0.2;
-    const spine = new THREE.Mesh(new THREE.ConeGeometry(front ? 0.028 : 0.04, front ? 0.09 : 0.15, 8), shellMat);
-    const dir = new THREE.Vector3(Math.sin(a), 0.18, Math.cos(a));
-    spine.position.set(0.82 * Math.sin(a), 0.48, 0.52 * Math.cos(a));
-    orientY(spine, dir);
-    spine.position.add(dir.clone().normalize().multiplyScalar(0.03));
-    spine.userData.crabRoot = group;
-    group.add(spine);
-  });
-  // 裏側（腹）：淡色の腹面＋腹節のフタ
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.58, 20, 12), paleMat);
-  belly.scale.set(1.12, 0.3, 0.78); belly.position.y = 0.35;
-  belly.userData.crabRoot = group;
-  group.add(belly);
-  const flap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.52, 12), paleMat);
-  flap.scale.set(1, 1, 0.35); flap.rotation.x = Math.PI / 2 + 0.5;
-  flap.position.set(0, 0.30, -0.05);
-  flap.userData.crabRoot = group;
-  group.add(flap);
-
-  // ハサミ（左右）
-  group.userData.fingers = [
-    makeClaw(-1, shellMat, darkMat, group),
-    makeClaw(1, shellMat, darkMat, group),
-  ];
-  // 脚（4対）
-  group.userData.legParts = [];
-  [-1, 1].forEach((side) => {
-    for (let i = 0; i < 4; i++) group.userData.legParts.push(makeLeg(side, i, shellMat, darkMat, group));
-  });
-  // 目：前縁の窪みに収まる眼柄＋眼球（ハイライト付き）
-  [-1, 1].forEach((side) => {
-    const socket = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), darkMat);
-    socket.position.set(side * 0.19, 0.55, 0.50); socket.userData.crabRoot = group; group.add(socket);
-    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.04, 0.17, 8), darkMat);
-    stalk.position.set(side * 0.19, 0.62, 0.53); stalk.rotation.x = -0.35;
-    stalk.userData.crabRoot = group; group.add(stalk);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0x17110d, roughness: 0.12, metalness: 0.25 }));
-    eye.scale.set(0.9, 1.25, 0.9); eye.position.set(side * 0.19, 0.72, 0.57);
-    eye.userData.crabRoot = group; group.add(eye);
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    hl.position.set(side * 0.17, 0.76, 0.62); hl.userData.crabRoot = group; group.add(hl);
-  });
+  group.add(model);
+  group.userData.model = model;
 
   // 接触影（blob）：接地感用。タップ判定からは除外する
   const blob = new THREE.Mesh(
@@ -585,20 +440,19 @@ function makeCrab(kind) {
       new THREE.PlaneGeometry(1.7, 0.53),
       new THREE.MeshBasicMaterial({ map: signTexture('常務取締役カニ', '#fff3d6', '#1d3557'), side: THREE.DoubleSide })
     );
-    sign.position.set(0, 1.55, 0); sign.userData.crabRoot = group; sign.userData.noShadow = true;
+    sign.position.set(0, 1.78, 0); sign.userData.crabRoot = group; sign.userData.noShadow = true;
     group.add(sign);
     group.userData.bossSign = sign;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6),
       new THREE.MeshStandardMaterial({ color: 0x8a6b42, roughness: 0.9 }));
-    pole.position.set(0, 1.1, -0.1); pole.userData.crabRoot = group;
+    pole.position.set(0, 1.32, -0.1); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：大きさ（ボスは別格、それ以外は±）
-  const baseScale = isBoss ? 1.7 : 0.85 + rand() * 0.35;
+  // 個体差：スケール0.85〜1.15（仕様）。ボスは1.5倍でも屋台（幅3.3）より小さい
+  const variation = 0.85 + rand() * 0.3;
+  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
-  // 実シャドウ
-  group.traverse((o) => { if (o.isMesh && !o.userData.noHit && !o.userData.noShadow) o.castShadow = true; });
   return group;
 }
 
@@ -613,6 +467,7 @@ const LOW_POWER = (() => {
   } catch (e) { return false; }
 })();
 const MAX_CRABS = LOW_POWER ? 9 : 13;
+const FIELD_HALF = 4.5; // カニの活動範囲（±）。端で半分切れない内側マージン込み
 const MAX_PARTICLES = LOW_POWER ? 260 : 480;
 let scene, camera, renderer, raycaster, pointerV;
 let crabs = [];
@@ -624,6 +479,7 @@ let clouds = [];
 let foamStrip = null;
 let seaTex = null;
 
+const festivalParts = { lanterns: [], roofs: [] }; // フィーバー時に提灯と屋台の幕を切り替える
 function makeStall(x, mainText, norenText, accentColor) {
   const stall = new THREE.Group();
   const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
@@ -666,13 +522,65 @@ function makeStall(x, mainText, norenText, accentColor) {
   const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10),
     new THREE.MeshStandardMaterial({ color: 0xffe9b8, emissive: 0xffb85c, emissiveIntensity: 0.35, roughness: 0.7 }));
   lantern.scale.set(1, 0.85, 1); lantern.position.set(1.45, 2.2, 0.6); stall.add(lantern);
+  festivalParts.lanterns.push(lantern.material); festivalParts.roofs.push(roof.material);
   const lstring = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.3, 6), woodMat);
   lstring.position.set(1.45, 2.42, 0.6); stall.add(lstring);
   // 側面の小看板
   const side = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.08), accentMat);
   side.position.set(-1.5, 1.2, 0.4); side.rotation.y = 0.4; stall.add(side);
-  stall.position.set(x, 0, -3.6);
+  stall.position.set(x, 0, -4.2);
   return stall;
+}
+// 立て看板：次の山（ボス／フィーバー／累計）を浜辺の中に置く
+let boardTex = null, boardCanvas = null, boardLastText = '';
+function buildMilestoneBoard() {
+  boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 1024; boardCanvas.height = 600;
+  boardTex = new THREE.CanvasTexture(boardCanvas);
+  if (THREE.SRGBColorSpace) boardTex.colorSpace = THREE.SRGBColorSpace;
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
+  [-0.85, 0.85].forEach((dx) => {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.7, 8), woodMat);
+    pole.position.set(dx, 0.85, 0); pole.castShadow = true; g.add(pole);
+  });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.45, 0.07),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 }));
+  board.position.y = 1.55; board.castShadow = true; g.add(board);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.36, 1.32),
+    new THREE.MeshBasicMaterial({ map: boardTex }));
+  face.position.set(0, 1.55, 0.045); g.add(face);
+  g.position.set(-4.35, 0, 2.4);
+  g.rotation.y = 0.38;
+  scene.add(g);
+  updateMilestoneBoard(true);
+}
+function updateMilestoneBoard(force) {
+  if (!boardCanvas || !S) return;
+  let l1, l2;
+  if (bossObj) l1 = '偉いカニ 視察中（あと ' + Math.max(0, bossObj.hp) + ' 回で退職）';
+  else if (S.bossRetryAt !== null) l1 = '偉いカニの再挑戦まで あと ' + Math.max(0, S.bossRetryAt - S.popped) + ' 匹';
+  else l1 = '次の偉いカニまで あと ' + Math.max(0, 50 - S.sinceBoss) + ' 匹';
+  if (isFever()) l2 = 'フィーバー会議 開催中 あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒';
+  else l2 = 'フィーバー会議まで あと ' + Math.max(0, 25 - chain) + ' 連鎖';
+  const l3 = '累計のカニ処理数 ' + fmtInt(S.popped) + ' 匹';
+  const key = l1 + '|' + l2 + '|' + l3;
+  if (!force && key === boardLastText) return;
+  boardLastText = key;
+  const c = boardCanvas.getContext('2d');
+  c.fillStyle = '#f3e3bc'; c.fillRect(0, 0, 1024, 600);
+  c.strokeStyle = '#1d3557'; c.lineWidth = 14; c.strokeRect(10, 10, 1004, 580);
+  c.fillStyle = '#1d3557'; c.textAlign = 'center';
+  const fit = (text, base, weight) => {
+    let s = base;
+    c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif';
+    while (c.measureText(text).width > 940 && s > 38) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; }
+  };
+  fit('― 本日の浜辺 ―', 92, '900'); c.fillText('― 本日の浜辺 ―', 512, 130);
+  fit(l1, 96, '900'); c.fillText(l1, 512, 272);
+  fit(l2, 96, '900'); c.fillText(l2, 512, 406);
+  fit(l3, 76, '700'); c.fillText(l3, 512, 530);
+  boardTex.needsUpdate = true;
 }
 function buildScene() {
   const canvas = document.getElementById('game-canvas');
@@ -683,7 +591,7 @@ function buildScene() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene();
   scene.background = skyTexture();
-  scene.fog = new THREE.Fog(0xdcead9, 30, 52);
+  scene.fog = new THREE.Fog(0xdcead9, 36, 85);
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
   camera.position.set(0, 5.6, 10.8);
   camera.lookAt(0, 0.3, -0.5);
@@ -720,7 +628,7 @@ function buildScene() {
 
   // 浜辺（砂テクスチャ：砂粒・貝殻・小石・足跡）
   const sand = new THREE.Mesh(
-    new THREE.PlaneGeometry(36, 22),
+    new THREE.PlaneGeometry(64, 44),
     new THREE.MeshStandardMaterial({ map: sandTexture(), roughness: 1 })
   );
   sand.rotation.x = -Math.PI / 2; sand.position.z = 1;
@@ -729,33 +637,25 @@ function buildScene() {
   // 海（波の筋テクスチャ＋泡の帯を往復させる）
   seaTex = seaTexture();
   const sea = new THREE.Mesh(
-    new THREE.PlaneGeometry(36, 8),
+    new THREE.PlaneGeometry(64, 10),
     new THREE.MeshStandardMaterial({ map: seaTex, roughness: 0.32, metalness: 0.08 })
   );
   sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.03, -8); scene.add(sea);
   foamStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(36, 1.1),
+    new THREE.PlaneGeometry(64, 1.1),
     new THREE.MeshBasicMaterial({ map: foamTexture(), transparent: true, depthWrite: false, opacity: 0.85 })
   );
   foamStrip.rotation.x = -Math.PI / 2; foamStrip.position.set(0, 0.05, -4.1);
   scene.add(foamStrip);
 
   // 屋台（具体物つき）＋案内板
-  scene.add(makeStall(-7.4, 'カニ汁 300円', 'カ', 0xe6392b));
-  scene.add(makeStall(7.4, '甲羅磨き 500円', '磨', 0x2a7f62));
-  const post = new THREE.Group();
-  const postPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.9, 8),
-    new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 }));
-  postPole.position.y = 0.95; postPole.castShadow = true; post.add(postPole);
-  const postSign = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.6),
-    new THREE.MeshBasicMaterial({ map: signTexture('会議場はこちら', '#fff3d6', '#1d3557'), side: THREE.DoubleSide }));
-  postSign.position.y = 1.75; post.add(postSign);
-  post.position.set(0, 0, -3.9); post.rotation.y = -0.12;
-  scene.add(post);
+  scene.add(makeStall(-5.0, 'カニ汁 300円', 'カ', 0xe6392b));
+  scene.add(makeStall(5.0, '甲羅磨き 500円', '磨', 0x2a7f62));
+  buildMilestoneBoard();
 
   // 岩（質感と大きさを揃える）
   const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 1, flatShading: true });
-  [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [6.6, 1.0, 0.55], [-6.8, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p) => {
+  [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [5.2, 1.0, 0.55], [-5.4, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p) => {
     const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(p[2], 0), stoneMat);
     rock.position.set(p[0], p[2] * 0.45, p[1]);
     rock.rotation.set(p[0] * 1.3, p[1], p[2] * 2);
@@ -781,7 +681,14 @@ function resize() {
   const w = wrap.clientWidth, h = wrap.clientHeight;
   if (w === 0 || h === 0) return;
   renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h;
+  // 縦画面でも浜辺の横幅が見えるよう、カメラ距離で調整する（ステージ全域が見えること）
+  const targetW = 11.5;
+  let dist = targetW / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+  dist = Math.max(11, Math.min(30, dist));
+  camera.position.set(0, dist * 0.55, dist * 0.83);
+  camBase = camera.position.clone();
+  camera.updateProjectionMatrix();
 }
 
 // ================= ゲーム進行 =================
@@ -804,9 +711,13 @@ function isFever() { return nowSec() < feverUntil; }
 function spawnCrab(kind) {
   if (crabs.length >= MAX_CRABS && kind !== 'boss') return null;
   const group = makeCrab(kind);
+  if (!group) return null; // モデル未着の間は出さない
+  // スポーンはステージ全域に散らす（端に集めて中央を空にしない）。端で切れない内側マージンを取る
   const fromLeft = Math.random() < 0.5;
-  group.position.set(fromLeft ? -11 : 11, 0, -2.2 + Math.random() * 5.6);
-  group.rotation.y = fromLeft ? Math.PI / 2 : -Math.PI / 2;
+  const startX = kind === 'boss' ? (fromLeft ? -FIELD_HALF : FIELD_HALF)
+    : (Math.random() * 2 - 1) * FIELD_HALF;
+  group.position.set(startX, 0, kind === 'boss' ? -1 : -2.6 + Math.random() * 4.8);
+  group.rotation.y = (Math.random() - 0.5) * 0.3; // カニは正面を向いたまま横歩きする
   scene.add(group);
   const hp = kind === 'boss' ? bossMaxHp() : 1;
   const crab = {
@@ -844,6 +755,18 @@ function spawnParticles(pos, colorHex, count, big) {
       life: 0.55 + Math.random() * 0.4,
     });
   }
+}
+// 連鎖の波及が見える光の輪
+let rings = [];
+function spawnRing(pos, gold) {
+  const m = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.0, 40),
+    new THREE.MeshBasicMaterial({ color: gold ? 0xf2c230 : 0xfff6da, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(pos.x, 0.06, pos.z);
+  scene.add(m);
+  rings.push({ mesh: m, life: 0.38 });
 }
 function addTrauma(v) {
   trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
@@ -910,6 +833,8 @@ function explode(crab, depth, isCrit) {
   S.popped++;
   if (!wasBoss) S.sinceBoss++;
   updateUI();
+  saveGame(); // 変更のたびに即時保存（localStorage同期書き込み）
+  spawnRing(pos, wasGold || isFever());
 
   // 演出
   const tier = wasBoss ? 38 : wasGold ? 24 : isCrit ? 14 : 9;
@@ -990,11 +915,12 @@ function renderAchievements() {
   ACHIEVEMENTS.forEach((a) => {
     const div = document.createElement('div');
     const unlocked = !!S.ach[a.id];
-    div.className = 'ach' + (unlocked ? '' : ' locked');
-    // 未解放は「？？？」の繰り返しにせず、シルエット＋その実績専用のヒントを出す
+    div.className = 'ach-row' + (unlocked ? '' : ' locked');
+    // 未解放は名前を伏せ、その実績専用のヒント文そのものを主表示にする
+    // （読めない黒塗りや「？？？」の同文繰り返しにしない。承認待ちは赤い判子で示す）
     div.innerHTML = unlocked
-      ? '<span class="ach-name">' + a.name + '</span><br>' + a.desc
-      : '<span class="ach-name ach-silhouette">？？？</span><br><span class="ach-hint">' + a.hint + '</span>';
+      ? '<span class="ach-name">' + a.name + '</span><div class="ach-desc">' + a.desc + '</div>'
+      : '<span class="ach-stamp">未承認</span><div class="ach-hint-main">' + a.hint + '</div>';
     box.appendChild(div);
   });
 }
@@ -1015,11 +941,11 @@ function renderUpgrades() {
   shownList.forEach((u) => {
     const cost = upgCost(u);
     const btn = document.createElement('button');
-    btn.className = 'upgrade' + (S.dopa < cost ? ' cant' : '');
+    btn.className = 'tag' + (S.dopa < cost ? ' cant' : '');
     btn.innerHTML =
-      '<span><span class="upg-name">' + u.name + '</span><span class="upg-lv">Lv.' + S.upg[u.id] + '</span>' +
-      '<div class="upg-desc">' + u.desc + '</div></span>' +
-      '<span class="upg-cost">' + fmt(cost) + ' ドパ</span>';
+      '<span><span class="tag-name">' + u.name + '</span><span class="tag-lv">Lv.' + S.upg[u.id] + '</span>' +
+      '<div class="tag-desc">' + u.desc + '</div></span>' +
+      '<span class="tag-cost">' + fmt(cost) + ' ドパ</span>';
     btn.addEventListener('click', () => {
       const c = upgCost(u);
       if (S.dopa < c) { notice('ドパが足りません。カニは無言でこちらを見ています。'); return; }
@@ -1029,37 +955,41 @@ function renderUpgrades() {
     });
     box.appendChild(btn);
   });
-  // 次の解放予告：前の木札の名前を出す具体的なヒントにする
+  // 次の木札の予告：伏せ字ではなく、前の木札の名前を出す具体的な一文にする
   if (shownList.length < UPGRADES.length) {
     const prev = shownList[shownList.length - 1];
     const div = document.createElement('div');
-    div.className = 'upgrade locked';
-    div.innerHTML = '<span><span class="upg-name">？？？</span>' +
-      '<div class="upg-desc">次の木札です。「' + prev.name + '」を1枚買うと正体が分かります。カニの人事です。</div></span>';
+    div.className = 'tag locked';
+    div.innerHTML = '<span><span class="tag-name">まだ見ぬ木札</span>' +
+      '<div class="tag-desc">「' + prev.name + '」を1枚買うと、この木札の正体が分かります。カニの人事です。</div></span>';
     box.appendChild(div);
   }
 }
+
 function updateUI() {
   document.getElementById('ui-dopa').textContent = fmt(S.dopa);
   document.getElementById('ui-persec').textContent = '毎秒 ' + fmt(autoPerSec() * currentMult());
   document.getElementById('ui-mult').textContent = '×' + (Math.round(currentMult() * 10) / 10);
-  document.getElementById('ui-popped').textContent = fmtInt(S.popped) + ' 匹';
-  const nb = document.getElementById('ui-nextboss');
-  if (bossObj) nb.textContent = '偉いカニ 視察中（あと ' + Math.max(0, bossObj.hp) + ' 回で退職）';
-  else if (S.bossRetryAt !== null) nb.textContent = '偉いカニの再挑戦まで あと ' + Math.max(0, S.bossRetryAt - S.popped) + ' 匹';
-  else nb.textContent = '次の偉いカニまで あと ' + Math.max(0, 50 - S.sinceBoss) + ' 匹';
-  const fv = document.getElementById('ui-fever');
-  if (isFever()) fv.textContent = '開催中 あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒';
-  else fv.textContent = 'あと ' + Math.max(0, 25 - chain) + ' 連鎖';
-  document.getElementById('fever-sign').classList.toggle('fever-on', isFever());
   const bf = document.getElementById('ui-buff');
   if (buff && nowSec() < buff.until) bf.textContent = '金カニバフ ×' + buff.mult + '（あと ' + Math.ceil(buff.until - nowSec()) + ' 秒）';
-  else bf.textContent = 'バフなし（カニは通常勤務中）';
+  else bf.textContent = '';
   const stones = prestigeStones();
   document.getElementById('prestige-note').textContent =
     '転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + (Math.round(prestigeMult() * 10) / 10) +
     (stones > 0 ? ' ／ いま転生すると石 +' + stones : ' ／ 石は総ドパ10万から、転生で手に入ります');
+  updateMilestoneBoard(false);
+  updateFestival();
 }
+// フィーバー時は浜辺全体が祭り状態（提灯が光り、屋台の幕が金色に変わる）。通常時は光らせない
+let festivalOn = false;
+function updateFestival() {
+  const on = isFever();
+  if (on === festivalOn) return;
+  festivalOn = on;
+  festivalParts.lanterns.forEach((m) => { m.emissiveIntensity = on ? 1.7 : 0.35; });
+  festivalParts.roofs.forEach((m) => { m.color.set(on ? 0xf2c230 : 0xffffff); });
+}
+
 function prestigeStones() {
   return Math.floor(Math.sqrt(S.totalDopa / 100000));
 }
@@ -1113,7 +1043,7 @@ function pickCrab(clientX, clientY) {
     const sx = (v.x * 0.5 + 0.5) * rect.width;
     const sy = (-v.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - px, sy - py);
-    const threshold = Math.max(105, 120 * (c.group.userData.baseScale || 1)); // px：指1本ぶんより広く
+    const threshold = Math.max(72, 180 * (c.group.userData.baseScale || 0.53)); // px：指で狙える広さ。本体より少しだけ広く
     if (d < threshold && d < bestD) { bestD = d; best = c; }
   });
   return best;
@@ -1165,26 +1095,20 @@ function loop(t) {
     spawnCrab(kind);
   }
 
-  // カニの歩行：脚は交互位相で振り＋膝の持ち上げ。滑走に見えないよう体の上下も脚に同期
+  // カニの移動：モデルは静的なので、体全体の横揺れ・上下動・首振りで横歩きを表す
   crabs.forEach((c) => {
     c.group.position.x += c.speed * dt;
-    c.phase += dt * 7;
-    const bob = Math.abs(Math.sin(c.phase)) * 0.045;
+    c.phase += dt * (4 + Math.abs(c.speed) * 5);
+    const bob = Math.abs(Math.sin(c.phase)) * 0.05;
     c.group.position.y = bob;
-    if (c.group.userData.legParts) {
-      c.group.userData.legParts.forEach((lp) => {
-        lp.pivot.rotation.y = Math.sin(c.phase + lp.off) * 0.3;
-        lp.knee.rotation.z = -lp.side * Math.max(0, Math.sin(c.phase + lp.off + 1.1)) * 0.38;
-      });
-    }
-    if (c.group.userData.fingers) {
-      c.group.userData.fingers.forEach((fp, i) => {
-        fp.rotation.x = Math.sin(c.phase * 0.8 + i * 1.7) * 0.16 - 0.05;
-      });
-    }
+    c.group.rotation.z = Math.sin(c.phase) * 0.055;
+    c.group.rotation.y = Math.sin(c.phase * 0.45) * 0.14;
+    if (c.group.userData.model) c.group.userData.model.rotation.x = Math.sin(c.phase * 0.7) * 0.03;
     if (c.group.userData.bossSign) c.group.userData.bossSign.rotation.y = -c.group.rotation.y;
     if (c.group.userData.blob) c.group.userData.blob.position.y = 0.02 - bob;
-    if (c.group.position.x > 13.5 || c.group.position.x < -13.5) removeCrab(c);
+    // 端まで行ったら反転する（画面外へ消えて端に溜まらず、端で半分切れることもない）
+    if (c.group.position.x > FIELD_HALF) { c.group.position.x = FIELD_HALF; c.speed = -Math.abs(c.speed); }
+    if (c.group.position.x < -FIELD_HALF) { c.group.position.x = -FIELD_HALF; c.speed = Math.abs(c.speed); }
   });
 
   // 環境の動き：雲が流れ、波の泡が往復し、海の筋が流れる
@@ -1206,6 +1130,15 @@ function loop(t) {
   }
 
   if (chainTimer > 0) { chainTimer -= rawDt; if (chainTimer <= 0) chain = 0; }
+
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    r.life -= rawDt;
+    if (r.life <= 0) { scene.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.dispose(); rings.splice(i, 1); continue; }
+    const k = 1 - r.life / 0.38;
+    r.mesh.scale.setScalar(0.4 + k * chainRadius());
+    r.mesh.material.opacity = 0.85 * (1 - k);
+  }
 
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -1241,9 +1174,8 @@ async function init() {
   buildScene();
   const loaded = await loadGame();
 
-  // 保存可否の表示は、起動時に確定した storageMode で一貫させる
-  if (storageMode === 'none') setSaveState('保存：この環境では保存できません（開いている間だけ記録されます）');
-  else if (storageMode === 'local') setSaveState('保存：未保存（この端末内に保存します）');
+  // 保存状態の表示は、推測ではなく直近の実書込みの結果だけで決める
+  setSaveState('保存：未保存');
 
   if (loaded && autoPerSec() > 0) {
     const elapsed = Math.min((Date.now() - (S.lastSeen || Date.now())) / 1000, 8 * 3600);
@@ -1254,8 +1186,11 @@ async function init() {
     }
   }
 
-  // 下部タブの切り替え（同型パネルの横並びはしない）
-  const tabBtns = document.querySelectorAll('.tab-btn');
+  // 暖簾シートの開閉と、シート内の切り替え
+  const sheet = document.getElementById('sheet');
+  document.getElementById('sheet-open').addEventListener('click', () => sheet.classList.remove('hidden'));
+  document.getElementById('sheet-close').addEventListener('click', () => sheet.classList.add('hidden'));
+  const tabBtns = document.querySelectorAll('.sheet-tab');
   const tabPages = document.querySelectorAll('.tab-page');
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1296,11 +1231,16 @@ async function init() {
   wrap.addEventListener('pointerdown', onPointerDown);
 
   renderUpgrades(); renderAchievements(); updateUI();
-  for (let i = 0; i < 6; i++) spawnCrab('normal');
+  // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
+  loadCrabModel().then((ok) => {
+    if (ok) { for (let i = 0; i < 6; i++) spawnCrab('normal'); }
+    else notice('カニの3Dモデルが読み込めませんでした。通信環境を変えて開き直してください。', 6000);
+  });
   feed(loaded ? 'おかえりなさい。カニ経済はあなたを待っていました。' : 'カニ水産経済研究所へようこそ。まずカニをタップしてください。それが経済です。');
 
-  setInterval(saveGame, 2500);
+  setInterval(saveGame, 5000);
   window.addEventListener('beforeunload', () => { saveGame(); });
+  window.addEventListener('pagehide', () => { saveGame(); });
   requestAnimationFrame(loop);
 }
 document.addEventListener('DOMContentLoaded', init);
