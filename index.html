@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>カニドパ！ ― カニが経済を回すゲーム</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
@@ -14,22 +14,24 @@
       <div class="sign-title">カニドパ！</div>
       <div class="sign-sub">カニ水産経済研究所・公認ゲーム</div>
     </div>
-    <div class="sign sign-stat">
+    <div class="sign sign-stat sign-dopa">
       <div class="stat-label">ドパ</div>
       <div class="stat-value" id="ui-dopa">0</div>
       <div class="stat-sub"><span id="ui-persec">毎秒 0</span> ／ <span id="ui-mult">×1</span></div>
     </div>
     <div class="sign sign-stat">
       <div class="stat-label">累計のカニ処理数</div>
-      <div class="stat-value" id="ui-popped">0 匹</div>
+      <div class="stat-value stat-value-mid" id="ui-popped">0 匹</div>
       <div class="stat-sub" id="ui-nextboss">次の偉いカニまで あと 50 匹</div>
     </div>
     <div class="sign sign-stat" id="fever-sign">
       <div class="stat-label">フィーバー会議まで</div>
-      <div class="stat-value" id="ui-fever">あと 25 連鎖</div>
+      <div class="stat-value stat-value-mid" id="ui-fever">あと 25 連鎖</div>
       <div class="stat-sub" id="ui-buff">バフなし（カニは通常勤務中）</div>
     </div>
   </header>
+
+  <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
 
   <main id="stage-wrap">
     <canvas id="game-canvas"></canvas>
@@ -41,17 +43,20 @@
     <div id="feed"></div>
   </main>
 
+  <nav id="tab-bar" aria-label="下部メニュー">
+    <button class="tab-btn active" data-tab="upgrades">強化の木札</button>
+    <button class="tab-btn" data-tab="ach">実績</button>
+    <button class="tab-btn" data-tab="office">事務所</button>
+  </nav>
+
   <aside id="panel">
-    <div class="panel-sign">
-      <div class="panel-title">強化の木札</div>
+    <section class="tab-page panel-sign" id="tab-upgrades">
       <div id="upgrades"></div>
-    </div>
-    <div class="panel-sign">
-      <div class="panel-title">カニ会議室（実績）</div>
+    </section>
+    <section class="tab-page panel-sign hidden" id="tab-ach">
       <div id="achievements"></div>
-    </div>
-    <div class="panel-sign">
-      <div class="panel-title">事務所</div>
+    </section>
+    <section class="tab-page panel-sign hidden" id="tab-office">
       <div class="office-row">
         <button id="btn-prestige" class="office-btn">転生する（カニとして生まれ直す）</button>
         <div class="office-note" id="prestige-note">転生石 0 個 ／ 永久倍率 ×1.0</div>
@@ -66,7 +71,7 @@
         <button id="btn-wipe" class="office-btn small danger">記録を全部消す</button>
         <span class="office-note" id="save-state">保存：未保存</span>
       </div>
-    </div>
+    </section>
   </aside>
 </div>
 <script src="game.js"></script>
