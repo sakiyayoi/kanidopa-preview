@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 /* カニドパ！ 独立版 v3
-   設計正本：DESIGN_SPEC.md。カニは本物の3Dモデル（assets/crab.glb、CC0）を使う。
+   設計正本：DESIGN_SPEC.md。カニは本物の3Dモデル（assets/crab.glb、
+   vinish.dev「Crab」CC BY 4.0、Idle／Walk／Snap のアニメーション付き）を使う。
    破壊連鎖インクリメンタル。カニが経済を回しています。本当です。 */
 
 // ================= 数値表示 =================
@@ -331,6 +333,46 @@ function seaTexture() {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 1);
   return tex;
 }
+// 海の法線マップ（見た目改訂 §3）：手続き生成の値ノイズ高さ場から作る 256×256。
+// カラーマップと逆向きに相対スクロールさせて「波が動いている」読みを作る
+function seaNormalTexture() {
+  const S = 256, G = 32;
+  const rand = mulberry32(2024);
+  const grid = [];
+  for (let i = 0; i < G * G; i++) grid.push(rand());
+  const height = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const fx = (x / S) * G, fy = (y / S) * G;
+      const x0 = Math.floor(fx) % G, y0 = Math.floor(fy) % G;
+      const x1 = (x0 + 1) % G, y1 = (y0 + 1) % G;
+      const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const v = (grid[y0 * G + x0] * (1 - sx) + grid[y0 * G + x1] * sx) * (1 - sy)
+        + (grid[y1 * G + x0] * (1 - sx) + grid[y1 * G + x1] * sx) * sy;
+      height[y * S + x] = v + 0.25 * Math.sin(x * 0.11) + 0.18 * Math.sin(y * 0.07 + x * 0.03);
+    }
+  }
+  const tex = canvasTex(S, S, (g) => {
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S, xp = (x + 1) % S, ym = (y - 1 + S) % S, yp = (y + 1) % S;
+        const dx = (height[y * S + xp] - height[y * S + xm]) * 2.2;
+        const dy = (height[yp * S + x] - height[ym * S + x]) * 2.2;
+        const inv = 1 / Math.hypot(dx, dy, 1);
+        const i = (y * S + x) * 4;
+        img.data[i] = (-dx * inv * 0.5 + 0.5) * 255;
+        img.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
+        img.data[i + 2] = (inv * 0.5 + 0.5) * 255;
+        img.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }, false);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 1);
+  return tex;
+}
 function foamTexture() {
   const rand = mulberry32(55);
   return canvasTex(512, 64, (g) => {
@@ -350,6 +392,16 @@ function awningTexture() {
     }
     g.fillStyle = 'rgba(90,40,20,0.18)';
     for (let i = 0; i < 300; i++) g.fillRect(Math.random() * 256, Math.random() * 128, 2, 2);
+  });
+}
+// 屋台のメニュー板（見た目改訂 §4）：カウンター前面に品目3行を書く
+function menuTexture(lines) {
+  return canvasTex(512, 160, (g) => {
+    g.fillStyle = '#f3e3bc'; g.fillRect(0, 0, 512, 160);
+    g.strokeStyle = '#1d3557'; g.lineWidth = 8; g.strokeRect(4, 4, 504, 152);
+    g.fillStyle = '#1d3557'; g.font = '700 40px sans-serif';
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    lines.forEach((ln, i) => g.fillText(ln, 30, 34 + i * 48));
   });
 }
 function norenTexture(text) {
@@ -384,6 +436,16 @@ function skyTexture() {
     g.fillStyle = gr; g.fillRect(0, 0, 16, 512);
   });
 }
+// 雲スプライト（見た目改訂 §3）：放射グラデーションの柔らかい塊。平面2枚重ねで厚みを出す
+function cloudTexture() {
+  return canvasTex(128, 128, (g) => {
+    const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+    gr.addColorStop(0.55, 'rgba(255,255,255,0.45)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  }, false);
+}
 function blobShadowTexture() {
   return canvasTex(128, 128, (g) => {
     const gr = g.createRadialGradient(64, 64, 6, 64, 64, 62);
@@ -396,12 +458,18 @@ function blobShadowTexture() {
 
 // ================= カニの造形（本物の3Dモデル） =================
 /* カニはコード組み立てを廃止し、実在のglTFモデル（assets/crab.glb）を使う。
-   出典・ライセンス・検証結果は assets/SOURCE.md（「Red Crab」Mint、CC0 1.0）。
-   モデルは静的（アニメーションなし）なので、移動は体全体の横揺れ・上下動・首振りで補う。
+   出典・ライセンス・検証結果は assets/SOURCE.md（vinish.dev「Crab」、CC BY 4.0）。
+   モデルは Idle／Walk／Snap のアニメーションを持ち、脚とハサミが実際に動く。
+   旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は本物のアニメーションと
+   二重に動いて嘘になるため全廃した（DESIGN_SPEC 見た目改訂 §2）。
    読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
 const CRAB_BASE_WIDTH = 0.45;   // 通常カニの目標の幅（ワールド単位）。屋台幅3.3の約1/7（仕様上限は屋台幅の1/6=0.55。個体差最大1.2倍でも0.54に収まる）
-const CRAB_NATIVE_WIDTH = 1.89; // GLB実測の幅（assets/SOURCE.md の検証値）
+// 寸法は直書きせず、ロード時に Box3 で実測してここへ入れる（見た目改訂 §7-1）
+let CRAB_NATIVE_WIDTH = 0.5529; // 初期値は取得時の実測（SOURCE.md）。ロード時に再実測して上書きする
+let CRAB_DIMS = { w: 0.5529, h: 0.1484, d: 0.4723, foot: 0 }; // foot = -min.y（足元の持ち上げ量）
+const CRAB_YAW = 0; // モデルは顔が +Z、歩行軸が X（GLB実測のバウンディングと配布元の仕様で確定。SOURCE.md に記録）
 let crabProto = null;
+let crabAnims = [];
 let crabLoadFailed = false;
 function loadCrabModel() {
   const loader = new GLTFLoader();
@@ -411,6 +479,12 @@ function loadCrabModel() {
       attempts++;
       loader.load('assets/crab.glb', (gltf) => {
         crabProto = gltf.scene;
+        crabAnims = gltf.animations || [];
+        // 実測：バウンディングボックスから幅・高さ・奥行と足元オフセットを求める
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const size = box.getSize(new THREE.Vector3());
+        CRAB_DIMS = { w: size.x, h: size.y, d: size.z, foot: -box.min.y };
+        CRAB_NATIVE_WIDTH = size.x;
         resolve(true);
       }, undefined, () => {
         if (attempts < 3) setTimeout(tryLoad, 1200);
@@ -420,28 +494,58 @@ function loadCrabModel() {
     tryLoad();
   });
 }
+function findClip(name) {
+  return crabAnims.find((a) => (a.name || '').toLowerCase() === name) || null;
+}
+// アニメーション切替：crossFade 0.15秒、同一クリップへの再入はしない（見た目改訂 §2）
+function animSet(group, name, opts) {
+  const A = group.userData.anim;
+  if (!A) return;
+  const act = A.actions[name];
+  if (!act) return;
+  const o = opts || {};
+  if (A.current === name && !o.once) { act.timeScale = o.timeScale || 1; return; }
+  const prev = A.actions[A.current];
+  act.reset();
+  act.enabled = true;
+  act.setLoop(o.once ? THREE.LoopOnce : THREE.LoopRepeat, o.once ? 1 : Infinity);
+  act.clampWhenFinished = !!o.once;
+  act.timeScale = o.timeScale || 1;
+  act.fadeIn(0.15);
+  act.play();
+  if (prev && prev !== act) prev.fadeOut(0.15);
+  A.current = name;
+}
 let crabSeedCounter = Math.floor(Math.random() * 100000);
 function makeCrab(kind) {
   if (!crabProto) return null;
-  const seed = ++crabSeedCounter * 7919 + (kind === 'boss' ? 131 : kind === 'gold' ? 57 : 0);
+  const seed = ++crabSeedCounter * 7919 + (kind === 'boss' ? 131 : kind === 'gold' ? 57 : kind === 'auto' ? 31 : 0);
   const rand = mulberry32(seed);
   const isGold = kind === 'gold';
   const isBoss = kind === 'boss';
+  const isAuto = kind === 'auto';
   const group = new THREE.Group();
   const model = crabProto.clone(true);
-  // 原型は原点が体の中心（Y実測 -0.709〜+0.715）。足元が y=0 に来るよう持ち上げる
-  model.position.y = 0.715;
-  // 個体差：色違いが一目で分かる強さで付ける（v3の微弱な色調シフトはテクスチャ色に埋もれて判別できなかった）。
-  // マテリアルは個体ごとに複製済みなので、色乗算を赤〜橙〜茶〜深紅のパレットから明確に変え、
-  // さらに emissive に同色を微量混ぜて、テクスチャの色に埋もれず色の違いが残るようにする。
-  const CRAB_TINTS = [0xffffff, 0xff9a52, 0xe2603c, 0xb97a4e, 0x9c2b1e, 0xffc38a, 0xd84f26];
-  const tint = new THREE.Color(isGold ? 0xffc23d : isBoss ? 0xb98a72 : CRAB_TINTS[Math.floor(rand() * CRAB_TINTS.length)]);
+  model.rotation.y = CRAB_YAW;
+  // 足元が y=0 に来るよう持ち上げる（実測オフセット。新モデルは原点が足元なので実質0）
+  model.position.y = CRAB_DIMS.foot;
+  /* 個体差の色（見た目改訂 §1）：色乗算は Crab_Red にだけ掛ける。Crab_Cream／Crab_Dark／Eye は
+     全個体で固定する。v3.1の emissive 混ぜは新モデルでは色を光らせて質感を安くするので廃止。
+     パレットは仕様の6種をそのまま使う（自己判断で弱めない）。
+     金カニとボスは専用指定が優先（§7-5・§7-6）。自動係は固定色で「働き手」と分かるようにする。 */
+  const CRAB_TINTS = [0xffffff, 0xffe3b3, 0xf2a65a, 0xd96b4f, 0xb8543f, 0x9c4a5a];
+  const redTint = new THREE.Color(
+    isGold ? 0xffc23d : isBoss ? 0xa03a2c : isAuto ? 0xf2a65a : CRAB_TINTS[Math.floor(rand() * CRAB_TINTS.length)]
+  );
   model.traverse((o) => {
     if (o.isMesh) {
       o.material = o.material.clone();
-      o.material.color.copy(tint);
-      if (!isGold && o.material.emissive) o.material.emissive.copy(tint).multiplyScalar(0.14);
-      if (isGold) { o.material.metalness = 0.65; o.material.roughness = 0.3; }
+      if (o.material.name === 'Crab_Red') {
+        o.material.color.copy(redTint);
+        if (isGold) { o.material.metalness = 0.6; o.material.roughness = 0.35; }
+      } else if (isGold && o.material.name === 'Crab_Cream') {
+        o.material.color.copy(new THREE.Color(0xffc23d));
+      }
       o.castShadow = true;
       o.userData.crabRoot = group;
     }
@@ -449,9 +553,34 @@ function makeCrab(kind) {
   group.add(model);
   group.userData.model = model;
 
-  // 接触影（blob）：接地感用。タップ判定からは除外する
+  // アニメーション：個体ごとに Mixer を1つ持ち、クリップは名前で引く（§2・§7-4）
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  ['idle', 'walk', 'snap'].forEach((n) => {
+    const clip = findClip(n);
+    if (clip) actions[n] = mixer.clipAction(clip);
+  });
+  group.userData.anim = { mixer, actions, current: '' };
+  // 開始位相の個体差：Walk は 0〜0.7秒、Idle は 0〜3.0秒の範囲でずらす（§1）
+  if (actions.walk) actions.walk.time = rand() * 0.7;
+  if (actions.idle) actions.idle.time = rand() * 3.0;
+  animSet(group, 'idle');
+
+  // 自動係の目印：藍のはちまき（錨色 #1D3557）。色だけでは通常カニと見分けが付かないための実物標識
+  if (isAuto) {
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(CRAB_DIMS.w * 1.04, CRAB_DIMS.h * 0.2, CRAB_DIMS.d * 1.04),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.85 })
+    );
+    band.position.y = CRAB_DIMS.foot + CRAB_DIMS.h * 0.66;
+    band.userData.noHit = true;
+    group.add(band);
+    group.userData.workerBand = band;
+  }
+
+  // 接触影（blob）：実測寸法比で作る（幅＝実測幅×1.22／奥行＝実測奥行×1.3、§7-2）。接地感用で判定からは除外
   const blob = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.3, 1.7),
+    new THREE.PlaneGeometry(CRAB_DIMS.w * 1.22, CRAB_DIMS.d * 1.3),
     new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false })
   );
   blob.rotation.x = -Math.PI / 2; blob.position.y = 0.02;
@@ -459,25 +588,52 @@ function makeCrab(kind) {
   group.add(blob);
   group.userData.blob = blob;
 
+  // タップ判定ボックス（§7-3）：レイキャストの対象はこの不可視ボックス1つだけにする。
+  // アニメーションで動く21メッシュを直接狙わないので、判定がブレずコストも一定になる
+  const hitbox = new THREE.Mesh(
+    new THREE.BoxGeometry(CRAB_DIMS.w * 1.15, CRAB_DIMS.h * 1.1, CRAB_DIMS.d * 1.15),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
+  );
+  hitbox.position.y = CRAB_DIMS.foot + CRAB_DIMS.h * 0.55;
+  group.add(hitbox);
+  group.userData.hitbox = hitbox;
+
   if (isBoss) {
+    // ボス看板は実測寸法比で作り直す（幅＝実測幅×0.9、§7-2）。
+    // 中心高さは仕様の実測高さ×1.25を基本に、看板の下端が甲羅へめり込まない位置まで上げる
+    // （新モデルは旧モデルより扁平で、そのままでは看板が甲羅に重なるため。実測に基づく調整）
+    const signW = CRAB_DIMS.w * 0.9;
+    const signH = signW * (160 / 512); // 看板テクスチャ（512×160）の比率
+    const signCenterY = Math.max(
+      CRAB_DIMS.foot + CRAB_DIMS.h * 1.25,
+      CRAB_DIMS.foot + CRAB_DIMS.h + signH / 2 + 0.02
+    );
     const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.7, 0.53),
+      new THREE.PlaneGeometry(signW, signH),
       new THREE.MeshBasicMaterial({ map: signTexture('常務取締役カニ', '#fff3d6', '#1d3557'), side: THREE.DoubleSide })
     );
-    sign.position.set(0, 1.78, 0); sign.userData.crabRoot = group; sign.userData.noShadow = true;
+    sign.position.set(0, signCenterY, 0); sign.userData.crabRoot = group; sign.userData.noShadow = true;
     group.add(sign);
     group.userData.bossSign = sign;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6),
+    const poleH = Math.max(0.02, signCenterY - signH / 2 - CRAB_DIMS.foot);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, poleH, 6),
       new THREE.MeshStandardMaterial({ color: 0x8a6b42, roughness: 0.9 }));
-    pole.position.set(0, 1.32, -0.1); pole.userData.crabRoot = group;
+    pole.position.set(0, CRAB_DIMS.foot + poleH / 2, -0.03); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：スケール0.8〜1.2（色の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
+  // 個体差：スケール0.8〜1.2（色・歩調位相の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
   const variation = 0.8 + rand() * 0.4;
   const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
   return group;
+}
+// Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない
+function crabPlaySnap(crab) {
+  if (crab.snapping) return;
+  crab.snapping = true;
+  crab.snapT = 1.6; // Snap クリップの長さ（等倍）
+  animSet(crab.group, 'snap', { once: true });
 }
 
 // ================= 3D シーン =================
@@ -503,9 +659,10 @@ let camBase = null;
 let clouds = [];
 let foamStrip = null;
 let seaTex = null;
+let seaNormalTex = null;
 
 const festivalParts = { lanterns: [], roofs: [] }; // フィーバー時に提灯と屋台の幕を切り替える
-function makeStall(x, mainText, norenText, accentColor) {
+function makeStall(x, mainText, norenText, accentColor, menuLines) {
   const stall = new THREE.Group();
   const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
   const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.8 });
@@ -521,6 +678,14 @@ function makeStall(x, mainText, norenText, accentColor) {
   const roof = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.14, 1.9),
     new THREE.MeshStandardMaterial({ map: awningTexture(), roughness: 0.95 }));
   roof.position.set(0, 2.55, 0); roof.rotation.x = 0.1; roof.castShadow = true; stall.add(roof);
+  // 屋根の前縁の垂れ布（見た目改訂 §4）：屋根が平板1枚に見えないようにする
+  const drape = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.28, 0.05),
+    new THREE.MeshStandardMaterial({ map: awningTexture(), roughness: 0.95 }));
+  drape.position.set(0, 2.36, 0.95); stall.add(drape);
+  // メニュー板（§4）：カウンター前面に品目を書いた板を足す
+  const menu = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.5),
+    new THREE.MeshBasicMaterial({ map: menuTexture(menuLines || []) }));
+  menu.position.set(0, 0.48, 0.81); stall.add(menu);
   // メイン看板（屋根の前面）
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.84),
     new THREE.MeshBasicMaterial({ map: signTexture(mainText, '#fff3d6', '#1d3557') }));
@@ -543,6 +708,53 @@ function makeStall(x, mainText, norenText, accentColor) {
     const m = new THREE.Mesh(gd.geo, new THREE.MeshStandardMaterial({ color: gd.color, roughness: 0.6 }));
     m.position.set(gd.x, 1.06, gd.z); m.castShadow = true; stall.add(m);
   });
+  // 商品の追加4点（見た目改訂 §4：5点→9点）。色は錨パレット（赤・金・クリーム・緑・藍）の中から選ぶ
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.6, side: THREE.DoubleSide });
+  const soupMat = new THREE.MeshStandardMaterial({ color: 0xf2a007, roughness: 0.35 });
+  [[-0.35, 0.35], [0.28, 0.52]].forEach((p) => { // 椀×2（半球＋汁の面）
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), creamMat);
+    bowl.position.set(p[0], 1.09, p[1]); bowl.castShadow = true; stall.add(bowl);
+    const soup = new THREE.Mesh(new THREE.CircleGeometry(0.105, 14), soupMat);
+    soup.rotation.x = -Math.PI / 2; soup.position.set(p[0], 1.105, p[1]); stall.add(soup);
+  });
+  [[-0.12, 0.55], [0.68, 0.5]].forEach((p, si) => { // 串×2（細い棒＋小球3つ）
+    const skewer = new THREE.Group();
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 6),
+      new THREE.MeshStandardMaterial({ color: 0x9a6f42, roughness: 0.9 }));
+    skewer.add(stick);
+    for (let k = 0; k < 3; k++) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8),
+        new THREE.MeshStandardMaterial({ color: si ? 0x2a7f62 : 0xc23b2e, roughness: 0.55 }));
+      ball.position.y = -0.08 + k * 0.09; ball.castShadow = true; skewer.add(ball);
+    }
+    skewer.position.set(p[0], 1.12, p[1]); skewer.rotation.z = 0.45; skewer.rotation.x = -0.25;
+    stall.add(skewer);
+  });
+  { // 瓶×1（胴＋首）
+    const bottle = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.22, 12),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.4 }));
+    body.position.y = 0.11; body.castShadow = true; bottle.add(body);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.09, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.4 }));
+    neck.position.y = 0.26; bottle.add(neck);
+    bottle.position.set(-1.15, 0.98, 0.45);
+    stall.add(bottle);
+  }
+  // カウンター脇の小物（§4）：木箱×2（積んで少し回す）とバケツ×1
+  [[-1.95, 0.25, 0.35, 0.2], [-1.9, 0.75, 0.3, 0.55]].forEach((p) => {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), woodMat);
+    crate.position.set(p[0], p[1], p[2]); crate.rotation.y = p[3];
+    crate.castShadow = true; crate.receiveShadow = true; stall.add(crate);
+  });
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.32, 12),
+    new THREE.MeshStandardMaterial({ color: 0x5a6b7a, roughness: 0.7 }));
+  bucket.position.set(1.95, 0.16, 0.55); bucket.castShadow = true; stall.add(bucket);
+  // 屋台の下にも blob 影（§6-4：実シャドウが切れる低負荷モードでも物が浮かないように）
+  const stallBlob = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 3.0),
+    new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }));
+  stallBlob.rotation.x = -Math.PI / 2; stallBlob.position.set(0, 0.012, 0.2); stallBlob.renderOrder = 1;
+  stall.add(stallBlob);
   // 提灯
   const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10),
     new THREE.MeshStandardMaterial({ color: 0xffe9b8, emissive: 0xffb85c, emissiveIntensity: 0.35, roughness: 0.7 }));
@@ -558,6 +770,8 @@ function makeStall(x, mainText, norenText, accentColor) {
 }
 // 立て看板：次の山（ボス／フィーバー／累計）を浜辺の中に置く
 let boardTex = null, boardCanvas = null, boardLastText = '';
+let boardGroup = null;
+const BOARD_BASE_YAW = 0.25; // 見た目改訂 §5：基準yawを立て、カメラ方位へ±0.3radまで緩く追随させる
 function buildMilestoneBoard() {
   boardCanvas = document.createElement('canvas');
   boardCanvas.width = 1024; boardCanvas.height = 600;
@@ -575,8 +789,10 @@ function buildMilestoneBoard() {
   const face = new THREE.Mesh(new THREE.PlaneGeometry(2.36, 1.32),
     new THREE.MeshBasicMaterial({ map: boardTex }));
   face.position.set(0, 1.55, 0.045); g.add(face);
-  g.position.set(-4.35, 0, 2.4);
-  g.rotation.y = 0.38;
+  g.position.set(-4.1, 0, 2.7); // §5：位置と大きさ（全体1.1倍）
+  g.scale.setScalar(1.1);
+  g.rotation.y = BOARD_BASE_YAW;
+  boardGroup = g;
   scene.add(g);
   updateMilestoneBoard(true);
 }
@@ -599,7 +815,7 @@ function updateMilestoneBoard(force) {
   const fit = (text, base, weight) => {
     let s = base;
     c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif';
-    while (c.measureText(text).width > 940 && s > 38) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; }
+    while (c.measureText(text).width > 940 && s > 48) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; }
   };
   fit('― 本日の浜辺 ―', 92, '900'); c.fillText('― 本日の浜辺 ―', 512, 130);
   fit(l1, 96, '900'); c.fillText(l1, 512, 272);
@@ -633,20 +849,24 @@ function buildScene() {
     sun.shadow.bias = -0.002;
   }
   scene.add(sun);
-  scene.add(new THREE.AmbientLight(0xfff6e0, 0.6));
+  // 照明（見た目改訂 §6）：フィルは HemisphereLight に替え、全要素に同じ柔らかい回り込みを持たせる
+  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0xe8d9b0, 0.55));
 
-  // 雲（平たい白の塊がゆっくり流れる）
-  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
-  [[-9, 8.4, -17, 1.2], [3, 9.4, -19, 1.6], [10, 8.0, -16, 0.9], [-3, 10.2, -21, 1.9]].forEach((cd) => {
+  // 雲（見た目改訂 §3）：放射グラデーションのスプライトを2枚重ねて厚みを出す。球の塊は廃止
+  const cloudTex = cloudTexture();
+  // [x, y, z, 幅, 不透明度]
+  [[-10, 8.6, -18, 5.2, 0.7], [-3, 9.8, -20, 6.4, 0.55], [4, 8.2, -17, 4.2, 0.75],
+   [9, 10.2, -21, 6.0, 0.5], [-6, 10.4, -19, 3.6, 0.6], [12, 9.0, -16, 4.8, 0.65]].forEach((cd) => {
     const cloud = new THREE.Group();
-    [[0, 0, 0, 1], [0.9, -0.08, 0.2, 0.7], [-0.9, -0.06, -0.1, 0.75], [0.3, 0.22, 0, 0.6]].forEach((p) => {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 10), cloudMat);
-      s.scale.set(p[3] * 1.5, p[3] * 0.5, p[3]);
-      s.position.set(p[0], p[1], p[2]);
-      cloud.add(s);
+    [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(cd[3] * p[2], cd[3] * 0.42 * p[2]),
+        new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: cd[4] * p[3], depthWrite: false })
+      );
+      m.position.set(p[0] * cd[3], p[1], 0);
+      cloud.add(m);
     });
     cloud.position.set(cd[0], cd[1], cd[2]);
-    cloud.scale.setScalar(cd[3]);
     cloud.userData.speed = 0.08 + Math.random() * 0.1;
     scene.add(cloud); clouds.push(cloud);
   });
@@ -659,11 +879,16 @@ function buildScene() {
   sand.rotation.x = -Math.PI / 2; sand.position.z = 1;
   sand.receiveShadow = true;
   scene.add(sand);
-  // 海（波の筋テクスチャ＋泡の帯を往復させる）
+  // 海（波の筋テクスチャ＋泡の帯を往復させる。見た目改訂 §3で法線マップを追加）
   seaTex = seaTexture();
+  seaNormalTex = seaNormalTexture();
   const sea = new THREE.Mesh(
     new THREE.PlaneGeometry(64, 10),
-    new THREE.MeshStandardMaterial({ map: seaTex, roughness: 0.32, metalness: 0.08 })
+    new THREE.MeshStandardMaterial({
+      map: seaTex, normalMap: seaNormalTex,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.32, metalness: 0.08,
+    })
   );
   sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.03, -8); scene.add(sea);
   foamStrip = new THREE.Mesh(
@@ -674,18 +899,49 @@ function buildScene() {
   scene.add(foamStrip);
 
   // 屋台（具体物つき）＋案内板
-  scene.add(makeStall(-5.0, 'カニ汁 300円', 'カ', 0xe6392b));
-  scene.add(makeStall(5.0, '甲羅磨き 500円', '磨', 0x2a7f62));
+  scene.add(makeStall(-5.0, 'カニ汁 300円', 'カ', 0xe6392b, ['カニ汁 300円', 'カニの爪 200円', '会議場はこちら']));
+  scene.add(makeStall(5.0, '甲羅磨き 500円', '磨', 0x2a7f62, ['甲羅磨き 500円', '爪とぎ 300円', '会議場はこちら']));
   buildMilestoneBoard();
 
-  // 岩（質感と大きさを揃える）
-  const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 1, flatShading: true });
-  [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [5.2, 1.0, 0.55], [-5.4, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p) => {
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(p[2], 0), stoneMat);
+  /* 岩（見た目改訂 §6）：新カニの「滑らかな面＋薄いテクスチャ」に寄せる。
+     Icosahedron(detail 1) を頂点統合してから、位置ハッシュで同じ頂点に同じ量の
+     ジッター（±12%）を掛け、computeVertexNormals で滑らかにする。石テクスチャは外し、
+     単色 0x8d8577＋頂点カラーで ±6% のばらつきにする。flatShading は全廃。 */
+  const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 1 });
+  [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [5.2, 1.0, 0.55], [-5.4, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p, ri) => {
+    let geo = mergeVertices(new THREE.IcosahedronGeometry(p[2], 1));
+    const pos = geo.attributes.position;
+    const rrand = mulberry32(9000 + ri * 131);
+    const offsets = new Map();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const key = v.x.toFixed(4) + ',' + v.y.toFixed(4) + ',' + v.z.toFixed(4);
+      if (!offsets.has(key)) {
+        const dir = v.clone().normalize();
+        offsets.set(key, dir.multiplyScalar((rrand() * 2 - 1) * 0.12 * p[2]));
+      }
+      const off = offsets.get(key);
+      pos.setXYZ(i, v.x + off.x, v.y + off.y, v.z + off.z);
+    }
+    geo.computeVertexNormals();
+    const colors = new Float32Array(pos.count * 3);
+    const crand = mulberry32(7000 + ri * 57);
+    for (let i = 0; i < pos.count; i++) {
+      const f = 0.94 + crand() * 0.12;
+      colors[i * 3] = f; colors[i * 3 + 1] = f; colors[i * 3 + 2] = f;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const rock = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8d8577, roughness: 1.0, vertexColors: true }));
     rock.position.set(p[0], p[2] * 0.45, p[1]);
     rock.rotation.set(p[0] * 1.3, p[1], p[2] * 2);
     rock.castShadow = true; rock.receiveShadow = true;
     scene.add(rock);
+    // 岩の下にも blob 影（§6-4）
+    const rockBlob = new THREE.Mesh(new THREE.PlaneGeometry(p[2] * 2.4, p[2] * 2.4),
+      new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }));
+    rockBlob.rotation.x = -Math.PI / 2; rockBlob.position.set(p[0], 0.015, p[1]); rockBlob.renderOrder = 1;
+    scene.add(rockBlob);
   });
   // 散らばる貝と小石（小物）
   const shellMat = new THREE.MeshStandardMaterial({ color: 0xeec9b8, roughness: 0.7 });
@@ -755,15 +1011,22 @@ function spawnCrab(kind) {
     // 断続移動の状態（進む／止まる）。vel は実効速度で、目標速度へなだらかに寄せる
     moving: true, vel: 0, stateT: 0.4 + Math.random() * 0.6,
     baseYaw: group.rotation.y,
+    // アニメーションの状態（見た目改訂 §2）：Snap 再生中フラグと、ボスの威嚇Snap間隔
+    snapping: false, snapT: 0,
+    snapTimer: 4 + Math.random() * 2,
   };
-  // タップ判定の追跡用：全メッシュから個体へ辿れるようにする
-  group.traverse((o) => { if (o.isMesh && !o.userData.noHit) o.userData.crabRef = crab; });
-  if (group.userData.blob) delete group.userData.blob.userData.crabRef;
+  // タップ判定は判定ボックスだけに crabRef を付ける（§7-3）
+  if (group.userData.hitbox) group.userData.hitbox.userData.crabRef = crab;
+  animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
   crabs.push(crab);
+  // 金カニ出現時は Snap を1回（目撃の合図、§2）
+  if (kind === 'gold') crabPlaySnap(crab);
   return crab;
 }
 function bossMaxHp() { return 18 + Math.floor(S.popped / 50) * 6; }
 function removeCrab(crab) {
+  const A = crab.group.userData.anim;
+  if (A) A.mixer.stopAllAction();
   scene.remove(crab.group);
   crabs = crabs.filter((c) => c !== crab);
   if (crab.boss) { bossObj = null; S.bossActive = false; }
@@ -1026,7 +1289,8 @@ function advanceTicker() {
 // 連鎖爆発：タップ起点から半径内を芋づるに。深くなるほど半径は減衰する
 function explode(crab, depth, isCrit) {
   if (!crabs.includes(crab) || crab.sinking) return;
-  const pos = crab.group.position.clone(); pos.y += 0.5;
+  const pos = crab.group.position.clone();
+  pos.y += CRAB_DIMS.h * (crab.group.userData.baseScale || 0.8) * 1.1; // 粒子と数字は甲羅の少し上から出す
   const wasBoss = crab.boss;
   const wasGold = crab.kind === 'gold';
 
@@ -1100,6 +1364,8 @@ function explode(crab, depth, isCrit) {
     S.feverCount = (S.feverCount || 0) + 1;
     sfxFever(); buzz([60, 40, 60, 40, 120]);
     showFeverBanner();
+    // フィーバー開会の合図：表示中の通常カニ全匹が Snap を1回鳴らす（見た目改訂 §2）
+    crabs.forEach((c) => { if (c.kind === 'normal') crabPlaySnap(c); });
   }
 
   maybeSpawnBoss();
@@ -1230,20 +1496,23 @@ function renderUpgrades() {
     });
     box.appendChild(btn);
   });
-  // 次の木札の予告：伏せ字ではなく、前の木札の名前を出す具体的な一文にする
-  if (shownList.length < UPGRADES.length) {
-    const prev = shownList[shownList.length - 1];
+  /* 未解禁の木札は、最初から全部を具体ヒント表示にする（追加修正3）。
+     「買えそうに見えて買えない」表示は解禁条件と食い違うので置かない。
+     解禁は順次（前の木札を1枚買うと次が見える）で、各行にその条件をそのまま書く */
+  const remaining = UPGRADES.slice(shownList.length);
+  remaining.forEach((u, i) => {
+    const prev = i === 0 ? shownList[shownList.length - 1] : remaining[i - 1];
     const div = document.createElement('div');
     div.className = 'tag locked';
     div.innerHTML = '<span><span class="tag-name">まだ見ぬ木札</span>' +
-      '<div class="tag-desc">「' + prev.name + '」を1枚買うと、この木札の正体が分かります。カニの人事です。</div></span>';
+      '<div class="tag-desc">解禁条件：「' + prev.name + '」を1枚買うと、この木札の正体が分かります。カニの人事です。</div></span>';
     box.appendChild(div);
-  }
+  });
 }
 
 function updateUI() {
   document.getElementById('ui-dopa').textContent = fmt(S.dopa);
-  document.getElementById('ui-persec').textContent = '毎秒 ' + fmt(autoPerSec() * currentMult());
+  document.getElementById('ui-persec').textContent = '毎秒 ' + fmtVal(autoPerSec() * currentMult());
   document.getElementById('ui-mult').textContent = '×' + (Math.round(currentMult() * 10) / 10);
   const bf = document.getElementById('ui-buff');
   // hud-sub の常駐表示：フィーバー残り秒と金カニバフを「／」で並べ、最大2項目まで（§2）
@@ -1270,36 +1539,45 @@ function updateFestival() {
 
 /* ---------- 自動の可視化（§3「働く存在」） ----------
    自動カニ砲 Lv.1以上で屋台の脇に「自動係」カニを常駐させ、1秒ごとの働きを見せる。
-   経済は現行の連続加算のまま変えない（可視化だけを足す。処理数・連鎖には影響させない）。 */
+   自動係は makeCrab('auto') で作る：固定色（橙）＋藍のはちまき＋ティックごとの Snap で、
+   通常カニと見分けが付く（見た目改訂 §2・§7-7、追加修正2）。
+   経済の加算そのものはメインループ側で実時間ベースに行う（追加修正1）。
+   ここでは「実際に加算された量」をそのまま表示する（表示と実加算を一致させる）。 */
 let autoWorker = null;
 let autoTickTimer = 0;
-let autoHopAt = -1;
+let autoSnapT = 0;      // 自動係の Snap 再生の残り（実時間秒）。終わったら Idle へ戻す
+let autoSecondAccum = 0; // 直近1秒間に実際に加算された自動収入（表示はこの実測値を使う）
 function syncAutoWorker() {
   const want = !!(S && S.upg.auto >= 1);
   if (want && !autoWorker && crabProto && scene) {
-    autoWorker = makeCrab('normal');
+    autoWorker = makeCrab('auto');
     if (!autoWorker) return;
     autoWorker.scale.setScalar(autoWorker.userData.baseScale * 0.7); // 通常カニより小さくてよい
     autoWorker.position.set(3.55, 0, -3.35); // 屋台（x=5.0）の脇の定位置
     autoWorker.rotation.y = -0.25;
     scene.add(autoWorker);
   } else if (!want && autoWorker) {
+    const A = autoWorker.userData.anim;
+    if (A) A.mixer.stopAllAction();
     scene.remove(autoWorker);
     autoWorker = null;
   }
 }
-function autoWorkerTick(rawDt, t) {
-  if (!autoWorker) return;
-  // 跳ねの最中は y を持ち上げる（0.18秒で +0.06）
-  if (autoHopAt >= 0) {
-    const k = (t - autoHopAt) / 180;
-    if (k >= 1) { autoWorker.position.y = 0; autoHopAt = -1; }
-    else autoWorker.position.y = Math.sin(k * Math.PI) * 0.06;
+// realDt は実時間の経過秒。1秒ごとに Snap＋輪＋実加算分のフローターを出す
+function autoWorkerTick(realDt) {
+  if (!autoWorker) { autoSecondAccum = 0; return; }
+  const A = autoWorker.userData.anim;
+  if (A) A.mixer.update(realDt);
+  if (autoSnapT > 0) {
+    autoSnapT -= realDt;
+    if (autoSnapT <= 0) animSet(autoWorker, 'idle');
   }
-  autoTickTimer -= rawDt;
+  autoTickTimer -= realDt;
   if (autoTickTimer > 0) return;
   autoTickTimer = 1.0;
-  autoHopAt = t;
+  // 仕事ティックで Snap を1回（1.6秒のクリップを timeScale 1.5 で約1.07秒に収める。見た目改訂 §2）
+  animSet(autoWorker, 'snap', { once: true, timeScale: 1.5 });
+  autoSnapT = 1.6 / 1.5;
   // 近くの通常カニ1匹へ小さい光の輪を出す
   let target = null, bestD = Infinity;
   crabs.forEach((c) => {
@@ -1308,9 +1586,13 @@ function autoWorkerTick(rawDt, t) {
     if (d < bestD) { bestD = d; target = c; }
   });
   if (target) spawnRing(target.group.position.clone(), false);
-  // その1秒の自動獲得分を集約フローターで見せる（17px・藍色はCSS側 kind-auto）
-  const sp = worldToScreen(autoWorker.position, 0.55);
-  if (sp) spawnFloater(sp.x, sp.y, autoPerSec() * currentMult(), 'auto');
+  // 表示する数字は、この1秒に実際に加算された量そのもの（追加修正1：表示と実加算の一致）
+  const gained = autoSecondAccum;
+  autoSecondAccum = 0;
+  if (gained > 0) {
+    const sp = worldToScreen(autoWorker.position, 0.35);
+    if (sp) spawnFloater(sp.x, sp.y, gained, 'auto');
+  }
 }
 
 function prestigeStones() {
@@ -1366,12 +1648,12 @@ function pickCrab(clientX, clientY) {
   const wrap = document.getElementById('stage-wrap');
   const rect = wrap.getBoundingClientRect();
   const px = clientX - rect.left, py = clientY - rect.top;
-  // 第1段：レイキャスト（全メッシュに crabRef を付けているので個体まで辿れる）
+  // 第1段：レイキャスト（対象は個体ごとの判定ボックスだけ。§7-3）
   pointerV.x = (px / rect.width) * 2 - 1;
   pointerV.y = -(py / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerV, camera);
   const meshes = [];
-  crabs.forEach((c) => c.group.traverse((o) => { if (o.isMesh && !o.userData.noHit) meshes.push(o); }));
+  crabs.forEach((c) => { if (c.group.userData.hitbox) meshes.push(c.group.userData.hitbox); });
   const hits = raycaster.intersectObjects(meshes, false);
   for (let i = 0; i < hits.length; i++) {
     const crab = crabFromObject(hits[i].object);
@@ -1387,8 +1669,10 @@ function pickCrab(clientX, clientY) {
     const sx = (v.x * 0.5 + 0.5) * rect.width;
     const sy = (-v.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - px, sy - py);
-    // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する
-    const threshold = Math.max(105, 460 * (c.group.userData.baseScale || 0.24));
+    // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する。
+    // 広さはカニの実幅（ワールド単位）から決める（通常0.45→約110px、ボスは実寸に応じて広く）
+    const worldW = CRAB_NATIVE_WIDTH * (c.group.userData.baseScale || 0.8);
+    const threshold = Math.max(105, 245 * worldW);
     if (d < threshold && d < bestD) { bestD = d; best = c; }
   });
   return best;
@@ -1422,7 +1706,7 @@ document.addEventListener('visibilitychange', () => {
 function updateBossBar() {
   const el = document.getElementById('boss-bar');
   if (!bossObj || !crabs.includes(bossObj)) { el.classList.add('hidden'); return; }
-  const sp = worldToScreen(bossObj.group.position, 1.05);
+  const sp = worldToScreen(bossObj.group.position, 0.5);
   if (!sp) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.style.left = sp.x + 'px';
@@ -1433,6 +1717,7 @@ function updateBossBar() {
     'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (bossObj.bornAt || nowSec())))) + ' 秒';
 }
 let lastT = performance.now();
+let lastAutoRealT = performance.now(); // 自動収入の実時間積算の起点（追加修正1）
 let uiTimer = 0;
 const BASE_FOV = 50;
 function loop(t) {
@@ -1453,9 +1738,17 @@ function loop(t) {
     camera.updateProjectionMatrix();
   }
 
-  if (autoPerSec() > 0) {
-    const gain = autoPerSec() * currentMult() * rawDt;
+  /* 自動収入は実時間で積算する（追加修正1）。
+     以前はフレーム間隔を 0.05秒に丸めた dt で加算していたため、低fps環境では
+     ゲーム内時間が実時間より遅く進み、「表示の毎秒」より実際の増え方が
+     大きく下回っていた（実測で表示の約1/4）。表示レート（autoPerSec）と
+     実加算を同じ実時間に揃え、1秒ごとの表示も実加算の実測値を使う。 */
+  const realAutoDt = Math.min((t - lastAutoRealT) / 1000, 8 * 3600);
+  lastAutoRealT = t;
+  if (autoPerSec() > 0 && realAutoDt > 0) {
+    const gain = autoPerSec() * currentMult() * realAutoDt;
     S.dopa += gain; S.totalDopa += gain;
+    autoSecondAccum += gain;
   }
 
   spawnTimer -= dt;
@@ -1467,33 +1760,48 @@ function loop(t) {
     if (kind === 'gold' && spawned) notice(GOLD_SPOTTED_LINE, 3200, PRIO.GOLD);
   }
 
-  // カニの移動：静的モデルで脚は動かせないので、連続移動をやめて断続移動にする。
-  // 「数歩分を短く進んで止まる」を繰り返し、進む瞬間は体が前後に小さく揺れる（ロッキング）。
-  // 止まっている間は体の微動だけが残る。滑走して見えないことが目標（歩行アニメとは呼ばない）。
+  /* カニの移動（見た目改訂 §2）：断続移動の状態機械はそのままに、状態とクリップを対応させる。
+     移動中＝Walk（timeScale は速度連動）、停止中＝Idle、停止入り25%で Snap、
+     ボスは4〜6秒間隔で Snap（威嚇）。旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は
+     本物のアニメーションと二重に動くため全廃した。 */
   crabs.forEach((c) => {
+    const A = c.group.userData.anim;
     c.stateT -= dt;
     if (c.stateT <= 0) {
       c.moving = !c.moving;
       c.stateT = c.moving ? 0.45 + Math.random() * 0.55 : 0.8 + Math.random() * 1.7;
+      if (!c.snapping) animSet(c.group, c.moving ? 'walk' : 'idle');
+      // 停止に入った瞬間、25%の確率で Snap を1回（§2）
+      if (!c.moving && Math.random() < 0.25) crabPlaySnap(c);
     }
     const targetV = c.moving ? c.speed : 0;
     c.vel += (targetV - c.vel) * Math.min(1, dt * 9); // 進み始めと止まり際をなだらかにする
     c.group.position.x += c.vel * dt;
-    const moveK = Math.min(1, Math.abs(c.vel) / 0.45); // 0=停止 〜 1=移動中
-    c.phase += dt * (1.6 + moveK * 10);
-    const bob = Math.abs(Math.sin(c.phase)) * (0.008 + moveK * 0.035);
-    c.group.position.y = bob;
-    // ロッキング：進む瞬間は前後に揺れ、止まればほぼ収まる
-    c.group.rotation.z = Math.sin(c.phase) * (0.012 + moveK * 0.085);
-    c.group.rotation.y = (c.baseYaw || 0) + Math.sin(c.phase * 0.45) * 0.13 * moveK;
-    if (c.group.userData.model) {
-      // 止まっている間の微動：体全体の小さな傾きと、呼吸のようなわずかな上下
-      c.group.userData.model.rotation.x = Math.sin(c.phase * 0.7) * 0.03 * moveK
-        + Math.sin(t / 1000 * 1.4 + c.phase) * 0.012 * (1 - moveK);
-      c.group.userData.model.position.y = 0.715 + Math.sin(t / 1000 * 1.1 + c.phase * 2) * 0.006 * (1 - moveK);
+    if (!c.sinking) c.group.position.y = 0;
+    // Snap 再生が終わったら、その時点の状態クリップへ戻る
+    if (c.snapping) {
+      c.snapT -= dt;
+      if (c.snapT <= 0) {
+        c.snapping = false;
+        animSet(c.group, c.moving ? 'walk' : 'idle');
+      }
+    }
+    // ボスは常駐中 4〜6秒間隔で Snap（威嚇、§2）
+    if (c.boss && !c.snapping) {
+      c.snapTimer -= dt;
+      if (c.snapTimer <= 0) {
+        c.snapTimer = 4 + Math.random() * 2;
+        crabPlaySnap(c);
+      }
+    }
+    if (A) {
+      // Walk の脚運びを地面の速度に追随させる（脚が滑って見えないように、§2）
+      if (A.current === 'walk' && A.actions.walk) {
+        A.actions.walk.timeScale = THREE.MathUtils.clamp(Math.abs(c.vel) / 0.55, 0.5, 1.6);
+      }
+      A.mixer.update(dt);
     }
     if (c.group.userData.bossSign) c.group.userData.bossSign.rotation.y = -c.group.rotation.y;
-    if (c.group.userData.blob) c.group.userData.blob.position.y = 0.02 - bob;
     // 端まで行ったら反転する（画面外へ消えて端に溜まらず、端で半分切れることもない）
     if (c.group.position.x > FIELD_HALF) { c.group.position.x = FIELD_HALF; c.speed = -Math.abs(c.speed); c.vel = Math.min(c.vel, 0); }
     if (c.group.position.x < -FIELD_HALF) { c.group.position.x = -FIELD_HALF; c.speed = Math.abs(c.speed); c.vel = Math.max(c.vel, 0); }
@@ -1509,6 +1817,15 @@ function loop(t) {
     foamStrip.material.opacity = 0.7 + Math.sin(t / 1400) * 0.2;
   }
   if (seaTex) seaTex.offset.x = (t / 1000) * 0.008;
+  // 法線マップはカラーと逆向きにずらす（相対スクロール、見た目改訂 §3）
+  if (seaNormalTex) seaNormalTex.offset.x = -(t / 1000) * 0.020;
+  // 立て看板の緩い追随（§5）：カメラ方位へ ±0.3rad まで、毎フレーム6%ずつ寄せる。
+  // シェイク中（trauma が残っている間）は追随を止める（看板が揺れに合わせて動いて見えないように）
+  if (boardGroup && trauma <= 0) {
+    const camAz = Math.atan2(camera.position.x - boardGroup.position.x, camera.position.z - boardGroup.position.z);
+    const targetYaw = THREE.MathUtils.clamp(camAz, BOARD_BASE_YAW - 0.3, BOARD_BASE_YAW + 0.3);
+    boardGroup.rotation.y += (targetYaw - boardGroup.rotation.y) * 0.06;
+  }
 
   // 金カニの寿命（§2）：出現から13秒で砂へ沈んで消える。残り2秒は点滅、脈動は常時
   crabs.slice().forEach((c) => {
@@ -1588,7 +1905,7 @@ function loop(t) {
   }
   updateFloaters();
   updateBossBar();
-  autoWorkerTick(rawDt, t);
+  autoWorkerTick(realAutoDt);
 
   renderer.render(scene, camera);
 }
@@ -1682,6 +1999,7 @@ async function init() {
   setInterval(saveGame, 5000);
   window.addEventListener('beforeunload', () => { saveGame(); });
   window.addEventListener('pagehide', () => { saveGame(); });
+  lastAutoRealT = performance.now(); // 自動収入の積算はループ開始時点から数える
   requestAnimationFrame(loop);
 }
 document.addEventListener('DOMContentLoaded', init);
