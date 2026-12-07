@@ -899,7 +899,10 @@ function buildScene() {
     [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(cd[3] * p[2], cd[3] * 0.5 * p[2]),
-        new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: cd[4] * p[3], depthWrite: false })
+        /* SAK-50再々検品：?debug=1 の時は雲をマゼンタに染める。雲が描画されて
+           いるのに白くて見えないのか、そもそも画角・遮蔽で映っていないのかを
+           一発で切り分けるための検品措置（通常表示には影響しない）。 */
+        new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: cd[4] * p[3], depthWrite: false, color: KD_DEBUG ? 0xff00ff : 0xffffff })
       );
       m.position.set(p[0] * cd[3], p[1], 0);
       cloud.add(m);
@@ -957,18 +960,21 @@ function buildScene() {
     rawGeo.deleteAttribute('uv');
     let geo = mergeVertices(rawGeo, 1e-4);
     const pos = geo.attributes.position;
-    const rrand = mulberry32(9000 + ri * 131);
-    const offsets = new Map();
+    /* SAK-50再々検品：頂点ごとの白ノイズ変位は detail を上げると表面が
+       ザラついて余計にファセットに見えた。変位は方向ベクトルに対する
+       低周波の滑らかな関数（正弦波の合成、岩ごとに位相違い）にして、
+       大きなうねりだけを作る。これで輪郭も陰影も滑らかになる。 */
+    const nrand = mulberry32(9000 + ri * 131);
+    const ph = [nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28];
     const v = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      const key = v.x.toFixed(4) + ',' + v.y.toFixed(4) + ',' + v.z.toFixed(4);
-      if (!offsets.has(key)) {
-        const dir = v.clone().normalize();
-        offsets.set(key, dir.multiplyScalar((rrand() * 2 - 1) * 0.12 * p[2]));
-      }
-      const off = offsets.get(key);
-      pos.setXYZ(i, v.x + off.x, v.y + off.y, v.z + off.z);
+      const d = v.clone().normalize();
+      const n = Math.sin(d.x * 3.1 + ph[0]) * Math.sin(d.y * 2.7 + ph[1]) * 0.55
+        + Math.sin(d.y * 4.3 + ph[2]) * Math.sin(d.z * 3.7 + ph[3]) * 0.3
+        + Math.sin(d.z * 5.1 + ph[4]) * Math.sin(d.x * 4.9 + ph[5]) * 0.15;
+      const s = 1 + n * 0.16; // 半径方向へ ±最大16%の滑らかなうねり
+      pos.setXYZ(i, v.x * s, v.y * s * 0.82, v.z * s); // 縦は少し潰して岩らしく
     }
     geo.computeVertexNormals();
     const colors = new Float32Array(pos.count * 3);
@@ -1920,7 +1926,7 @@ function loop(t) {
         counts[cur] = (counts[cur] || 0) + 1;
       });
       const c0 = crabs[0];
-      kdDebugEl.textContent = 'build SAK-50b\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+      kdDebugEl.textContent = 'build SAK-50c\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
