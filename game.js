@@ -1312,27 +1312,27 @@ const GOLD_SPOTTED_LINE = '金カニの目撃情報が寄せられています�
 // 新規セリフ16本は文案待ち（文系担当）。場面とゲートだけをここに定め、文案が入るまでは出さない。
 // text が null の行はプールに入らない（プレースホルダー文は表示しない）。
 const PENDING_TICKER_LINES = [
-  { scene: '累計段階：処理数〜100',        gate: () => S.popped <= 100, text: null },
-  { scene: '累計段階：処理数〜1,000',      gate: () => S.popped > 100 && S.popped <= 1000, text: null },
-  { scene: '累計段階：処理数〜1万',        gate: () => S.popped > 1000 && S.popped <= 10000, text: null },
-  { scene: '累計段階：処理数〜10万',       gate: () => S.popped > 10000 && S.popped <= 100000, text: null },
-  { scene: '累計段階：処理数10万超',       gate: () => S.popped > 100000, text: null },
-  { scene: '強化所持：ハサミの握力',       gate: () => S.upg.power >= 1, text: null },
-  { scene: '強化所持：爆発の巻き込み範囲', gate: () => S.upg.radius >= 1, text: null },
-  { scene: '強化所持：会心のハサミ',       gate: () => S.upg.crit >= 1, text: null },
-  { scene: '強化所持：自動カニ砲',         gate: () => S.upg.auto >= 1, text: null },
-  { scene: '強化所持：会議の進行係',       gate: () => S.upg.fever >= 1, text: null },
-  { scene: '強化所持：金カニ目撃情報',     gate: () => S.upg.gold >= 1, text: null },
-  { scene: '強化所持：偉いカニ対策班',     gate: () => S.upg.boss >= 1, text: null },
-  { scene: 'フィーバー累計：1回以上',      gate: () => (S.feverCount || 0) >= 1, text: null },
-  { scene: 'フィーバー累計：10回以上',     gate: () => (S.feverCount || 0) >= 10, text: null },
-  { scene: '金カニバフ中専用',             gate: () => !!(buff && nowSec() < buff.until), text: null },
-  { scene: 'ボス撃破後のしばらく',         gate: () => !!(S.lastBossWinAt && Date.now() - S.lastBossWinAt < 120000), text: null },
+  { scene: '累計段階：処理数〜100',        gate: () => S.popped <= 100, text: '処理数がまだ二桁です。カニ側は様子見を続けています。' },
+  { scene: '累計段階：処理数〜1,000',      gate: () => S.popped > 100 && S.popped <= 1000, text: '処理数が三桁に到達しました。記念式典は行われません。' },
+  { scene: '累計段階：処理数〜1万',        gate: () => S.popped > 1000 && S.popped <= 10000, text: '処理数が四桁となりました。集計表の欄が足りなくなりました。' },
+  { scene: '累計段階：処理数〜10万',       gate: () => S.popped > 10000 && S.popped <= 100000, text: '処理数が五桁になりました。報告書は三桁時代の様式のままです。' },
+  { scene: '累計段階：処理数10万超',       gate: () => S.popped > 100000, text: '処理数が六桁を超えました。数えるのをやめることが決定されました。' },
+  { scene: '強化所持：ハサミの握力',       gate: () => S.upg.power >= 1, text: '握力の強化が完了しました。カニの挨拶が少し痛くなりました。' },
+  { scene: '強化所持：爆発の巻き込み範囲', gate: () => S.upg.radius >= 1, text: '爆発の範囲が拡大されました。近所のカニへの事前連絡は完了しています。' },
+  { scene: '強化所持：会心のハサミ',       gate: () => S.upg.crit >= 1, text: '会心の一撃が記録されました。狙っていたかどうかは不明です。' },
+  { scene: '強化所持：自動カニ砲',         gate: () => S.upg.auto >= 1, text: '自動カニ砲が稼働中です。見張り役のカニに仕事がなくなりました。' },
+  { scene: '強化所持：会議の進行係',       gate: () => S.upg.fever >= 1, text: '進行係が着任しました。会議の終わる時刻が早くなりました。' },
+  { scene: '強化所持：金カニ目撃情報',     gate: () => S.upg.gold >= 1, text: '金カニ専用の目撃情報ダイヤルが開設されました。混み合っています。' },
+  { scene: '強化所持：偉いカニ対策班',     gate: () => S.upg.boss >= 1, text: '対策班が編成されました。偉いカニへの敬語は従来どおりです。' },
+  { scene: 'フィーバー累計：1回以上',      gate: () => (S.feverCount || 0) >= 1, text: 'フィーバー会議が一度開かれました。前例として記録されます。' },
+  { scene: 'フィーバー累計：10回以上',     gate: () => (S.feverCount || 0) >= 10, text: 'フィーバー会議は十回目を迎えました。もはや通常会議です。' },
+  { scene: '金カニバフ中専用',             gate: () => !!(buff && nowSec() < buff.until), text: '金カニの加護により収益が増えています。根拠は金色であることです。' },
+  { scene: 'ボス撃破後のしばらく',         gate: () => !!(S.lastBossWinAt && Date.now() - S.lastBossWinAt < 120000), text: '偉いカニが退職しました。送別会の予定はありません。' },
 ];
 // 金カニの出現・消滅noticeの文案も文案待ち（§2・§4）。出現は既存の目撃情報セリフを流用するので0本、
 // 消滅とバフ終了は流用で賄えないため null の間は表示しない。
-const GOLD_DESPAWN_LINE = null;   // 文案待ち：金カニ消滅notice（§2）
-const GOLD_BUFF_END_LINE = null;  // 文案待ち：金カニバフ終了notice（§2）
+const GOLD_DESPAWN_LINE = '金カニは捕まらないまま姿を消しました。'; // 金カニ消滅notice（§2、SAK-41）
+const GOLD_BUFF_END_LINE = '金の加護は終了しました。収益は通常に戻ります。'; // 金カニバフ終了notice（§2、SAK-41）
 let tickerIdx = -1;
 let tickerTimer = 0;
 let tickerFirstLine = null; // 起動時の挨拶（既存文）を最初の1本として見せる
@@ -1928,7 +1928,7 @@ function loop(t) {
         counts[cur] = (counts[cur] || 0) + 1;
       });
       const c0 = crabs[0];
-      kdDebugEl.textContent = 'build SAK-50e\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+      kdDebugEl.textContent = 'build SAK-41\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
