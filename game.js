@@ -639,6 +639,11 @@ function makeCrab(kind) {
   group.userData.baseScale = baseScale;
   return group;
 }
+/* 検品用カウンタ（SAK-50再検品）：?debug=1 の時だけループ内で画面に表示する。
+   静止画の目視では判定が割れる項目（Snap発火・向き）を数で裏付けるための計測。 */
+const kdStats = { snaps: 0 };
+const KD_DEBUG = new URLSearchParams(location.search).has('debug');
+let kdDebugEl = null, kdDebugT = 0;
 /* Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない。
    SAK-50-3：旧実装は animSet の crossFade 経由＋停止入り25%だけで、実機では
    再生が観察できなかった。再生はフェードに頼らず Snap アクションを直接開始し、
@@ -648,6 +653,7 @@ function crabPlaySnap(crab) {
   const A = crab.group.userData.anim;
   if (!A || !A.actions.snap) return;
   crab.snapping = true;
+  kdStats.snaps++; // 検品用カウンタ（?debug=1 で画面表示）
   const act = A.actions.snap;
   crab.snapT = act.getClip().duration || 1.6; // 実クリップ長（等倍再生）
   Object.keys(A.actions).forEach((k) => {
@@ -884,8 +890,11 @@ function buildScene() {
   // 雲（見た目改訂 §3）：放射グラデーションのスプライトを2枚重ねて厚みを出す。球の塊は廃止
   const cloudTex = cloudTexture();
   // [x, y, z, 幅, 不透明度]
-  [[-10, 8.6, -18, 5.2, 0.7], [-3, 9.8, -20, 6.4, 0.55], [4, 8.2, -17, 4.2, 0.75],
-   [9, 10.2, -21, 6.0, 0.5], [-6, 10.4, -19, 3.6, 0.6], [12, 9.0, -16, 4.8, 0.65]].forEach((cd) => {
+  /* SAK-50再検品：旧配置（y 8.2〜10.4／z −16〜−21）はカメラの画角の上端にほぼ
+     かかっておらず、画面では雲が見えていなかった。見える空の帯（y 6〜8／z −12〜−16）
+     へ下ろし、不透明度も上げて「雲として読める」位置と濃さにする。 */
+  [[-9, 6.4, -14, 6.0, 0.85], [-3, 7.4, -15, 7.2, 0.7], [3.5, 6.0, -13, 5.0, 0.9],
+   [8.5, 7.8, -15.5, 6.8, 0.65], [-6, 7.9, -14.5, 4.4, 0.75], [11, 6.8, -12.5, 5.4, 0.8]].forEach((cd) => {
     const cloud = new THREE.Group();
     [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
       const m = new THREE.Mesh(
@@ -943,7 +952,7 @@ function buildScene() {
        法線を計算する。頂点カラーも位置ハッシュで決める（同じ位置＝同じ色）。
        旧実装は normal/uv 付きで mergeVertices していたため統合が効かず、
        computeVertexNormals が面法線を返してファセットが残っていた。 */
-    const rawGeo = new THREE.IcosahedronGeometry(p[2], 1);
+    const rawGeo = new THREE.IcosahedronGeometry(p[2], 3); // SAK-50再検品：detail 1では輪郭が角張ってファセットに見えたため細分化を上げる
     rawGeo.deleteAttribute('normal');
     rawGeo.deleteAttribute('uv');
     let geo = mergeVertices(rawGeo, 1e-4);
@@ -1894,6 +1903,30 @@ function loop(t) {
       pickCrabTarget(c);
     }
   });
+
+  // 検品用オーバーレイ（?debug=1 のみ）：Snap発火数とアニメ状態の内訳を数で出す
+  if (KD_DEBUG) {
+    kdDebugT -= rawDt;
+    if (kdDebugT <= 0) {
+      kdDebugT = 0.5;
+      if (!kdDebugEl) {
+        kdDebugEl = document.createElement('div');
+        kdDebugEl.style.cssText = 'position:fixed;left:8px;top:8px;z-index:999;background:rgba(0,0,0,0.75);color:#0f0;font:12px monospace;padding:6px 8px;white-space:pre;';
+        document.body.appendChild(kdDebugEl);
+      }
+      const counts = {};
+      crabs.forEach((c) => {
+        const cur = (c.group.userData.anim || {}).current || '?';
+        counts[cur] = (counts[cur] || 0) + 1;
+      });
+      const c0 = crabs[0];
+      kdDebugEl.textContent = 'build SAK-50b\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+        '\nanim: ' + JSON.stringify(counts) +
+        (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
+          '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
+          '\ncrab0 dir: ' + c0.dirX.toFixed(2) + ', ' + c0.dirZ.toFixed(2) : '');
+    }
+  }
 
   // 環境の動き：雲が流れ、波の泡が往復し、海の筋が流れる
   clouds.forEach((cl) => {
