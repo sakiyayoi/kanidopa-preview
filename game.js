@@ -895,8 +895,8 @@ function buildScene() {
      横長画面では y 6〜8／z −14 の雲は画角の上端の外、縦画面でも上端寄り。
      雲は地平線の少し上（y 2.4〜3.7／z −13.5〜−18）に置く。遠景の雲として
      自然で、縦・横どちらの画角でも空の帯に入る。 */
-  [[-9, 2.8, -15, 6.5, 0.9], [-3, 3.4, -17, 7.5, 0.75], [3.5, 2.4, -14, 5.5, 0.95],
-   [8.5, 3.2, -18, 7.0, 0.7], [-6, 3.7, -16, 5.0, 0.8], [11, 2.7, -13.5, 6.0, 0.85]].forEach((cd) => {
+  [[-9, 2.1, -15, 6.5, 0.9], [-3, 2.7, -17, 7.5, 0.75], [3.5, 1.7, -14, 5.5, 0.95],
+   [8.5, 2.5, -18, 7.0, 0.7], [-6, 3.0, -16, 5.0, 0.8], [11, 2.0, -13.5, 6.0, 0.85]].forEach((cd) => {
     const cloud = new THREE.Group();
     [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
       const m = new THREE.Mesh(
@@ -1928,7 +1928,7 @@ function loop(t) {
         counts[cur] = (counts[cur] || 0) + 1;
       });
       const c0 = crabs[0];
-      kdDebugEl.textContent = 'build SAK-50d\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+      kdDebugEl.textContent = 'build SAK-50e\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
