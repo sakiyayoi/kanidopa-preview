@@ -438,12 +438,23 @@ function skyTexture() {
 }
 // 雲スプライト（見た目改訂 §3）：放射グラデーションの柔らかい塊。平面2枚重ねで厚みを出す
 function cloudTexture() {
-  return canvasTex(128, 128, (g) => {
-    const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-    gr.addColorStop(0, 'rgba(255,255,255,0.9)');
-    gr.addColorStop(0.55, 'rgba(255,255,255,0.45)');
-    gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return canvasTex(256, 128, (g) => {
+    /* SAK-50-2：単一グラデーションの引き伸ばしをやめ、複数の円を重ねた
+       不規則な輪郭にする。各円はキャンバス端まで届かない（端では必ず alpha 0）。
+       旧実装は正方形テクスチャを 1:0.42 の平面に貼り、縦フェードが圧縮されて
+       輪郭が角のあるパネルに見えていた。 */
+    const blobs = [
+      [128, 68, 52], [84, 76, 42], [172, 76, 44], [108, 56, 36],
+      [150, 58, 34], [64, 82, 26], [196, 84, 26],
+    ];
+    blobs.forEach((b) => {
+      const gr = g.createRadialGradient(b[0], b[1], 2, b[0], b[1], b[2]);
+      gr.addColorStop(0, 'rgba(255,255,255,0.55)');
+      gr.addColorStop(0.6, 'rgba(255,255,255,0.28)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(b[0] - b[2], b[1] - b[2], b[2] * 2, b[2] * 2);
+    });
   }, false);
 }
 function blobShadowTexture() {
@@ -628,12 +639,28 @@ function makeCrab(kind) {
   group.userData.baseScale = baseScale;
   return group;
 }
-// Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない
+/* Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない。
+   SAK-50-3：旧実装は animSet の crossFade 経由＋停止入り25%だけで、実機では
+   再生が観察できなかった。再生はフェードに頼らず Snap アクションを直接開始し、
+   発火はメインループの idleSnapT タイマーで頻度を保証する（経路がコードで追える形）。 */
 function crabPlaySnap(crab) {
   if (crab.snapping) return;
+  const A = crab.group.userData.anim;
+  if (!A || !A.actions.snap) return;
   crab.snapping = true;
-  crab.snapT = 1.6; // Snap クリップの長さ（等倍）
-  animSet(crab.group, 'snap', { once: true });
+  const act = A.actions.snap;
+  crab.snapT = act.getClip().duration || 1.6; // 実クリップ長（等倍再生）
+  Object.keys(A.actions).forEach((k) => {
+    if (A.actions[k] !== act) A.actions[k].fadeOut(0.05);
+  });
+  act.stop();
+  act.reset();
+  act.setLoop(THREE.LoopOnce, 1);
+  act.clampWhenFinished = true;
+  act.setEffectiveWeight(1);
+  act.enabled = true;
+  act.play();
+  A.current = 'snap';
 }
 
 // ================= 3D シーン =================
@@ -779,9 +806,11 @@ function buildMilestoneBoard() {
   if (THREE.SRGBColorSpace) boardTex.colorSpace = THREE.SRGBColorSpace;
   const g = new THREE.Group();
   const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
-  [-0.85, 0.85].forEach((dx) => {
+  // SAK-50-5：柱は文字面（z=0.045）より後ろ・外側へ。旧配置は柱前面（z=+0.06）が
+  // 文字面より手前に出て、行頭の文字を物理的に隠していた
+  [-1.18, 1.18].forEach((dx) => {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.7, 8), woodMat);
-    pole.position.set(dx, 0.85, 0); pole.castShadow = true; g.add(pole);
+    pole.position.set(dx, 0.85, -0.10); pole.castShadow = true; g.add(pole);
   });
   const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.45, 0.07),
     new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 }));
@@ -815,7 +844,7 @@ function updateMilestoneBoard(force) {
   const fit = (text, base, weight) => {
     let s = base;
     c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif';
-    while (c.measureText(text).width > 940 && s > 48) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; }
+    while (c.measureText(text).width > 860 && s > 48) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; } // SAK-50-5：左右マージン各82pxを確保し、柱（x=±1.18）に文字が届かないようにする
   };
   fit('― 本日の浜辺 ―', 92, '900'); c.fillText('― 本日の浜辺 ―', 512, 130);
   fit(l1, 96, '900'); c.fillText(l1, 512, 272);
@@ -860,13 +889,14 @@ function buildScene() {
     const cloud = new THREE.Group();
     [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
       const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(cd[3] * p[2], cd[3] * 0.42 * p[2]),
+        new THREE.PlaneGeometry(cd[3] * p[2], cd[3] * 0.5 * p[2]),
         new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: cd[4] * p[3], depthWrite: false })
       );
       m.position.set(p[0] * cd[3], p[1], 0);
       cloud.add(m);
     });
     cloud.position.set(cd[0], cd[1], cd[2]);
+    cloud.rotation.z = Math.sin(cd[0] * 3.7) * 0.05; // SAK-50-2：パネル的な整列感を崩す微小な傾き
     cloud.userData.speed = 0.08 + Math.random() * 0.1;
     scene.add(cloud); clouds.push(cloud);
   });
@@ -909,7 +939,14 @@ function buildScene() {
      単色 0x8d8577＋頂点カラーで ±6% のばらつきにする。flatShading は全廃。 */
   const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 1 });
   [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [5.2, 1.0, 0.55], [-5.4, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p, ri) => {
-    let geo = mergeVertices(new THREE.IcosahedronGeometry(p[2], 1));
+    /* SAK-50-1：normal／uv を落としてから統合し、インデックス付きにしてから
+       法線を計算する。頂点カラーも位置ハッシュで決める（同じ位置＝同じ色）。
+       旧実装は normal/uv 付きで mergeVertices していたため統合が効かず、
+       computeVertexNormals が面法線を返してファセットが残っていた。 */
+    const rawGeo = new THREE.IcosahedronGeometry(p[2], 1);
+    rawGeo.deleteAttribute('normal');
+    rawGeo.deleteAttribute('uv');
+    let geo = mergeVertices(rawGeo, 1e-4);
     const pos = geo.attributes.position;
     const rrand = mulberry32(9000 + ri * 131);
     const offsets = new Map();
@@ -927,8 +964,12 @@ function buildScene() {
     geo.computeVertexNormals();
     const colors = new Float32Array(pos.count * 3);
     const crand = mulberry32(7000 + ri * 57);
+    const colorByPos = new Map();
     for (let i = 0; i < pos.count; i++) {
-      const f = 0.94 + crand() * 0.12;
+      v.fromBufferAttribute(pos, i);
+      const key = v.x.toFixed(4) + ',' + v.y.toFixed(4) + ',' + v.z.toFixed(4);
+      if (!colorByPos.has(key)) colorByPos.set(key, 0.94 + crand() * 0.12);
+      const f = colorByPos.get(key);
       colors[i * 3] = f; colors[i * 3 + 1] = f; colors[i * 3 + 2] = f;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -989,6 +1030,16 @@ function currentMult() {
 }
 function isFever() { return nowSec() < feverUntil; }
 
+// カニの次の目的地を引く（SAK-50-4）：フィールド内（x ±FIELD_HALF、z −2.6〜2.2）から。
+// 近すぎる目的地は引き直し、「その場で向きだけ変わる」動きを避ける
+function pickCrabTarget(c) {
+  for (let i = 0; i < 4; i++) {
+    const tx = (Math.random() * 2 - 1) * FIELD_HALF;
+    const tz = -2.6 + Math.random() * 4.8;
+    const dx = tx - c.group.position.x, dz = tz - c.group.position.z;
+    if (dx * dx + dz * dz > 1.0 || i === 3) { c.targetX = tx; c.targetZ = tz; return; }
+  }
+}
 function spawnCrab(kind) {
   if (crabs.length >= MAX_CRABS && kind !== 'boss') return null;
   const group = makeCrab(kind);
@@ -1014,7 +1065,11 @@ function spawnCrab(kind) {
     // アニメーションの状態（見た目改訂 §2）：Snap 再生中フラグと、ボスの威嚇Snap間隔
     snapping: false, snapT: 0,
     snapTimer: 4 + Math.random() * 2,
+    idleSnapT: 2.5 + Math.random() * 2.5, // SAK-50-3：停止中 Snap の頻度保証タイマー
+    // SAK-50-4：目的地方式の2次元移動（方向と目的地）
+    dirX: fromLeft ? 1 : -1, dirZ: 0, targetX: startX, targetZ: group.position.z,
   };
+  pickCrabTarget(crab);
   // タップ判定は判定ボックスだけに crabRef を付ける（§7-3）
   if (group.userData.hitbox) group.userData.hitbox.userData.crabRef = crab;
   animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
@@ -1774,16 +1829,45 @@ function loop(t) {
       // 停止に入った瞬間、25%の確率で Snap を1回（§2）
       if (!c.moving && Math.random() < 0.25) crabPlaySnap(c);
     }
-    const targetV = c.moving ? c.speed : 0;
+    // 目的地へ向けて進む（SAK-50-4）：方向は dirX/dirZ、速さは従来どおり speed の大きさ
+    if (c.moving) {
+      const dx = c.targetX - c.group.position.x;
+      const dz = c.targetZ - c.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.2) pickCrabTarget(c);
+      else { c.dirX = dx / dist; c.dirZ = dz / dist; }
+    }
+    const targetV = c.moving ? Math.abs(c.speed) : 0;
     c.vel += (targetV - c.vel) * Math.min(1, dt * 9); // 進み始めと止まり際をなだらかにする
-    c.group.position.x += c.vel * dt;
+    c.group.position.x += c.dirX * c.vel * dt;
+    c.group.position.z += c.dirZ * c.vel * dt;
     if (!c.sinking) c.group.position.y = 0;
+    // 向き（SAK-50-4）：歩行軸（モデルX）が進行方向と一致する yaw を目標に、
+    // 顔がカメラ側を向く解（cos が + の側）を選んで最短弧で滑らかに回す。
+    // 止まっている間は向きを保つ
+    if (c.vel > 0.02) {
+      let targetYaw = Math.atan2(-c.dirZ, c.dirX);
+      if (Math.cos(targetYaw) < 0) targetYaw += Math.PI;
+      let dy = targetYaw - c.group.rotation.y;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      c.group.rotation.y += dy * Math.min(1, dt * 5);
+    }
     // Snap 再生が終わったら、その時点の状態クリップへ戻る
     if (c.snapping) {
       c.snapT -= dt;
       if (c.snapT <= 0) {
         c.snapping = false;
         animSet(c.group, c.moving ? 'walk' : 'idle');
+      }
+    }
+    // 停止中の Snap（SAK-50-3）：止まっている個体は停止時間の累計 2.5〜5 秒に
+    // 1回は必ず Snap する（観察可能な頻度を保証）。移動中・再生中・沈降中・ボスは対象外
+    if (!c.boss && !c.moving && !c.snapping && !c.sinking) {
+      c.idleSnapT -= dt;
+      if (c.idleSnapT <= 0) {
+        c.idleSnapT = 2.5 + Math.random() * 2.5;
+        crabPlaySnap(c);
       }
     }
     // ボスは常駐中 4〜6秒間隔で Snap（威嚇、§2）
@@ -1802,9 +1886,13 @@ function loop(t) {
       A.mixer.update(dt);
     }
     if (c.group.userData.bossSign) c.group.userData.bossSign.rotation.y = -c.group.rotation.y;
-    // 端まで行ったら反転する（画面外へ消えて端に溜まらず、端で半分切れることもない）
-    if (c.group.position.x > FIELD_HALF) { c.group.position.x = FIELD_HALF; c.speed = -Math.abs(c.speed); c.vel = Math.min(c.vel, 0); }
-    if (c.group.position.x < -FIELD_HALF) { c.group.position.x = -FIELD_HALF; c.speed = Math.abs(c.speed); c.vel = Math.max(c.vel, 0); }
+    // フィールド外へ出そうになったらクランプして目的地を引き直す（SAK-50-4）
+    if (c.group.position.x > FIELD_HALF || c.group.position.x < -FIELD_HALF ||
+        c.group.position.z > 2.2 || c.group.position.z < -2.6) {
+      c.group.position.x = THREE.MathUtils.clamp(c.group.position.x, -FIELD_HALF, FIELD_HALF);
+      c.group.position.z = THREE.MathUtils.clamp(c.group.position.z, -2.6, 2.2);
+      pickCrabTarget(c);
+    }
   });
 
   // 環境の動き：雲が流れ、波の泡が往復し、海の筋が流れる
