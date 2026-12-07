@@ -890,11 +890,13 @@ function buildScene() {
   // 雲（見た目改訂 §3）：放射グラデーションのスプライトを2枚重ねて厚みを出す。球の塊は廃止
   const cloudTex = cloudTexture();
   // [x, y, z, 幅, 不透明度]
-  /* SAK-50再検品：旧配置（y 8.2〜10.4／z −16〜−21）はカメラの画角の上端にほぼ
-     かかっておらず、画面では雲が見えていなかった。見える空の帯（y 6〜8／z −12〜−16）
-     へ下ろし、不透明度も上げて「雲として読める」位置と濃さにする。 */
-  [[-9, 6.4, -14, 6.0, 0.85], [-3, 7.4, -15, 7.2, 0.7], [3.5, 6.0, -13, 5.0, 0.9],
-   [8.5, 7.8, -15.5, 6.8, 0.65], [-6, 7.9, -14.5, 4.4, 0.75], [11, 6.8, -12.5, 5.4, 0.8]].forEach((cd) => {
+  /* SAK-50再々検品：雲が見えなかった真因は配置の高さ。カメラは浜辺へ
+     約31°見下ろすため、画面内の「空の帯」は地平線の少し上だけになる。
+     横長画面では y 6〜8／z −14 の雲は画角の上端の外、縦画面でも上端寄り。
+     雲は地平線の少し上（y 2.4〜3.7／z −13.5〜−18）に置く。遠景の雲として
+     自然で、縦・横どちらの画角でも空の帯に入る。 */
+  [[-9, 2.8, -15, 6.5, 0.9], [-3, 3.4, -17, 7.5, 0.75], [3.5, 2.4, -14, 5.5, 0.95],
+   [8.5, 3.2, -18, 7.0, 0.7], [-6, 3.7, -16, 5.0, 0.8], [11, 2.7, -13.5, 6.0, 0.85]].forEach((cd) => {
     const cloud = new THREE.Group();
     [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
       const m = new THREE.Mesh(
@@ -1926,7 +1928,7 @@ function loop(t) {
         counts[cur] = (counts[cur] || 0) + 1;
       });
       const c0 = crabs[0];
-      kdDebugEl.textContent = 'build SAK-50c\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+      kdDebugEl.textContent = 'build SAK-50d\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
