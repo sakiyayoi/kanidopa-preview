@@ -20,6 +20,15 @@ function fmt(n) {
   return mant.toFixed(2) + 'e' + e;
 }
 function fmtInt(n) { return fmt(n); }
+// 効果量の実数表示用：1万未満の小数を潰さない（fmtは整数化してしまうため、§3の実数表示はこちら）
+function fmtVal(n) {
+  if (!isFinite(n)) return fmt(n);
+  if (Math.abs(n) < 10000) {
+    if (Number.isInteger(n)) return String(n);
+    return String(parseFloat(n.toFixed(2)));
+  }
+  return fmt(n);
+}
 
 // 決定的乱数（個体差のシード用）
 function mulberry32(seed) {
@@ -56,6 +65,8 @@ function defaultState() {
     upg: { power: 0, radius: 0, crit: 0, auto: 0, fever: 0, gold: 0, boss: 0 },
     stones: 0,
     ach: {},
+    feverCount: 0,   // v3.2：フィーバー累計回数（ティッカーの状態ゲート用、§4）
+    lastBossWinAt: 0, // v3.2：直近のボス撃破時刻（ティッカーの状態ゲート用、§4）
     lastSeen: Date.now(),
   };
 }
@@ -191,9 +202,15 @@ function ensureAudio() {
   if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
 }
+// v3.2 §0：効果音は同時発音4つまで（上限を超えた音は出さない）
+let activeTones = 0;
+let jingleUntilMs = 0; // ジングル再生中0.5秒はpop音を止める
 function tone(freq, dur, type, gainScale, when) {
   if (settings.muted || settings.volume <= 0) return;
+  if (activeTones >= 4) return;
   const ctx = ensureAudio(); if (!ctx) return;
+  activeTones++;
+  // 下の oscillator 生成が例外でも数え直せるよう、終了時の減算は start 後に付ける
   const t = ctx.currentTime + (when || 0);
   const o = ctx.createOscillator(); const g = ctx.createGain();
   o.type = type || 'square'; o.frequency.setValueAtTime(freq, t);
@@ -201,16 +218,20 @@ function tone(freq, dur, type, gainScale, when) {
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(g); g.connect(ctx.destination);
+  o.onended = () => { activeTones = Math.max(0, activeTones - 1); };
   o.start(t); o.stop(t + dur + 0.02);
 }
+let popParity = false;
 function sfxPop(depth) {
+  if (performance.now() < jingleUntilMs) return; // ジングル中0.5秒は止める（§0）
+  if (depth >= 6) { popParity = !popParity; if (popParity) return; } // 深い連鎖は1回おきに間引く（§0）
   const f = 280 * Math.pow(2, Math.min(depth, 24) / 12);
   tone(f, 0.09, 'square', 0.7);
   tone(f * 1.5, 0.06, 'triangle', 0.5, 0.015);
 }
 function sfxCrit() { tone(880, 0.12, 'square', 0.9); tone(1320, 0.14, 'square', 0.8, 0.05); }
 function sfxGold() { [660, 880, 1100, 1460].forEach((f, i) => tone(f, 0.12, 'triangle', 0.8, i * 0.06)); }
-function sfxFever() { [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.8, i * 0.07)); }
+function sfxFever() { jingleUntilMs = performance.now() + 500; [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.8, i * 0.07)); }
 function sfxBoss() { tone(110, 0.4, 'sawtooth', 1); tone(98, 0.5, 'sawtooth', 1, 0.15); }
 function sfxBuy() { tone(520, 0.07, 'triangle', 0.7); tone(780, 0.09, 'triangle', 0.7, 0.05); }
 
@@ -477,6 +498,7 @@ let crabs = [];
 let particles = [];
 let trauma = 0;
 let hitstopUntil = 0;
+let slowUntil = 0; // v3.2：フィーバー予告のスロー終了時刻（§2）
 let camBase = null;
 let clouds = [];
 let foamStrip = null;
@@ -725,6 +747,8 @@ function spawnCrab(kind) {
   const hp = kind === 'boss' ? bossMaxHp() : 1;
   const crab = {
     group, kind, hp, maxHp: hp,
+    bornAt: nowSec(), // 金カニの寿命（13秒、§2）の起点にも使う
+    sinking: 0,       // 金カニが砂へ沈む演出の開始時刻（0=まだ）
     speed: (fromLeft ? 1 : -1) * (0.4 + Math.random() * 0.4) * (kind === 'boss' ? 0.5 : 1),
     phase: Math.random() * Math.PI * 2,
     boss: kind === 'boss',
@@ -790,26 +814,218 @@ const FEED_LINES = [
   '金カニの目撃情報が寄せられています。現場はこの浜です。',
   'カニ同士で目配せをしています。何かが決まったようです。',
 ];
-function feed(text) {
-  const box = document.getElementById('feed');
-  if (!box) return;
-  const div = document.createElement('div');
-  div.className = 'feed-item'; div.textContent = text;
-  box.appendChild(div);
-  while (box.children.length > 3) box.removeChild(box.firstChild);
-  setTimeout(() => { if (div.parentNode) div.parentNode.removeChild(div); }, 6000);
-}
+/* ================= v3.2 演出チャンネル（DESIGN_SPEC v3.2 §0〜§4） =================
+   演出はチャンネルを分け、同時に走る数を絞る。同時多発時は一番大きいイベント1つに集約する。
+   優先度：専用画面（ボス撃破・転生）＞ フィーバー開会バナー ＞ 金カニ出現・消滅 ＞ 実績承認 ＞ その他notice。
+   負けた通知はキューに入れず破棄する。 */
+const PRIO = { EVENT: 100, FEVER: 90, GOLD: 50, ACH: 40, OTHER: 10 };
+let bannerUntil = 0;   // フィーバーバナーの表示終了時刻（nowSec基準）
+let bannerSeq = 0;
+let eventUntil = 0;    // 専用画面の表示終了時刻
+let eventShownAt = 0;
+let eventSeq = 0;
+function bannerActive() { return nowSec() < bannerUntil; }
+function eventActive() { return nowSec() < eventUntil; }
+
 let noticeTimer = null;
-function notice(text, ms) {
+function notice(text, ms, prio) {
+  // 専用画面の表示中は出さない。バナー表示中は、バナーより格下の通知を出さない（§0）
+  if (eventActive()) return;
+  if (bannerActive() && (prio || PRIO.OTHER) < PRIO.FEVER) return;
   const el = document.getElementById('notice-board');
   el.textContent = text; el.classList.remove('hidden');
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => el.classList.add('hidden'), ms || 3200);
 }
+function hideNotice() {
+  clearTimeout(noticeTimer);
+  document.getElementById('notice-board').classList.add('hidden');
+}
+// フィーバー開会バナー：見出し＋既存セリフの副題、表示2.0秒（§2）。専用画面の表示中は出さない
+function showFeverBanner() {
+  if (eventActive()) return;
+  hideNotice();
+  const el = document.getElementById('fever-banner');
+  document.getElementById('fever-sub').textContent = 'フィーバー会議が招集されました。全カニ出席です。';
+  el.classList.remove('hidden');
+  bannerUntil = nowSec() + 2.0;
+  const seq = ++bannerSeq;
+  setTimeout(() => { if (seq === bannerSeq) el.classList.add('hidden'); }, 2000);
+}
+// 専用画面：ボス撃破と転生の結果だけ（§0・§3）。2.2秒で自動消去、0.8秒後からはタップで消せる
+function showEventScreen(title, main, sub) {
+  const el = document.getElementById('event-screen');
+  document.getElementById('event-title').textContent = title;
+  document.getElementById('event-main').textContent = main;
+  document.getElementById('event-sub').textContent = sub || '';
+  // 格下のチャンネルはこの瞬間に全部落とす
+  bannerSeq++; document.getElementById('fever-banner').classList.add('hidden'); bannerUntil = 0;
+  hideNotice();
+  el.classList.remove('hidden');
+  eventShownAt = nowSec();
+  eventUntil = eventShownAt + 2.2;
+  const seq = ++eventSeq;
+  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; } }, 2200);
+}
+function dismissEventScreen() {
+  if (!eventActive()) return;
+  if (nowSec() - eventShownAt < 0.8) return; // 表示0.8秒までは消せない
+  eventSeq++;
+  eventUntil = 0;
+  document.getElementById('event-screen').classList.add('hidden');
+}
+
+/* ---------- フローティング数字（§1）：DOMプール再利用、同時12個（低負荷8個）、寿命1.4秒 ---------- */
+const FLOAT_MAX_ACTIVE = LOW_POWER ? 8 : 12;
+let floaterPool = [];   // {el, active, kind, value, x, y, drift, born, final}
+let aggFloater = null;  // depth3以降の集約フローター（連鎖の起点に置く1個）
+let chainSeq = 0;       // 連鎖ごとの通し番号。連鎖が切れたら進めて集約を締める
+function initFloaters() {
+  const box = document.getElementById('floaters');
+  floaterPool = [];
+  for (let i = 0; i < 12; i++) { // DOM総量上限：プール12個（§0）
+    const el = document.createElement('div');
+    el.className = 'floater hidden';
+    box.appendChild(el);
+    floaterPool.push({ el, active: false, kind: 'normal', value: 0, x: 0, y: 0, drift: 0, born: 0, final: false });
+  }
+}
+function worldToScreen(pos, yOff) {
+  const wrap = document.getElementById('stage-wrap');
+  if (!wrap || !camera) return null;
+  const rect = wrap.getBoundingClientRect();
+  const v = new THREE.Vector3(pos.x, (pos.y || 0) + (yOff || 0), pos.z);
+  v.project(camera);
+  if (v.z > 1) return null;
+  return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+}
+function renderFloater(f) {
+  if (f.kind === 'agg') {
+    f.el.innerHTML = '合計 +' + fmtVal(f.value) + 'ドパ <span class="floater-chain">' + f.chainCount + '連鎖</span>';
+  } else if (f.kind === 'auto') {
+    f.el.textContent = '+' + fmtVal(f.value) + '（自動）';
+  } else {
+    f.el.textContent = '+' + fmtVal(f.value) + 'ドパ';
+  }
+}
+function takeFloater(kind) {
+  const activeCount = floaterPool.filter((f) => f.active).length;
+  if (activeCount < FLOAT_MAX_ACTIVE) {
+    const f = floaterPool.find((c) => !c.active);
+    if (f) { f.kind = kind; return f; }
+  }
+  return null;
+}
+function spawnFloater(x, y, value, kind) {
+  let f = takeFloater(kind || 'normal');
+  if (!f) {
+    // プールが尽きたら最も近い既存フローターへ合算する（§1）
+    let best = null, bestD = Infinity;
+    floaterPool.forEach((c) => {
+      if (!c.active || c.kind === 'agg') return;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < bestD) { bestD = d; best = c; }
+    });
+    if (best) { best.value += value; renderFloater(best); }
+    return;
+  }
+  f.active = true; f.value = value; f.x = x; f.y = y;
+  f.drift = (Math.random() * 2 - 1) * 24;
+  f.born = performance.now();
+  f.el.className = 'floater kind-' + f.kind;
+  f.el.style.left = x + 'px'; f.el.style.top = y + 'px';
+  renderFloater(f);
+}
+// depth3以降は個別数字を出さず、連鎖の起点の集約フローターに合計し続ける（§1）
+function addToAggregator(x, y, gain) {
+  if (aggFloater && aggFloater.active && aggFloater.seq === chainSeq && !aggFloater.final) {
+    aggFloater.value += gain;
+    aggFloater.chainCount = chain;
+    aggFloater.born = performance.now(); // 加算のたびに寿命を延ばす
+    renderFloater(aggFloater);
+    return;
+  }
+  const f = takeFloater('agg');
+  if (!f) { // 集約すら取れない時は通常フローターへ寄せる
+    spawnFloater(x, y, gain, 'normal');
+    return;
+  }
+  f.active = true; f.value = gain; f.chainCount = chain; f.seq = chainSeq; f.final = false;
+  f.x = x; f.y = y; f.drift = 0; f.born = performance.now();
+  f.el.className = 'floater kind-agg';
+  f.el.style.left = x + 'px'; f.el.style.top = y + 'px';
+  renderFloater(f);
+  aggFloater = f;
+}
+function updateFloaters() {
+  const t = performance.now();
+  floaterPool.forEach((f) => {
+    if (!f.active) return;
+    const age = (t - f.born) / 1000;
+    if (age >= 1.4) { f.active = false; f.el.className = 'floater hidden'; if (aggFloater === f) aggFloater = null; return; }
+    const k = age / 1.4;
+    const punch = age < 0.12 ? 1.35 - 0.35 * (age / 0.12) : 1.0; // 出現時スケールパンチ（§1）
+    const yy = f.y - 56 * k;
+    const xx = f.x + f.drift * Math.sin(k * Math.PI * 0.5);
+    f.el.style.transform = 'translate(-50%,-50%) translate(' + (xx - f.x) + 'px,' + (yy - f.y) + 'px) scale(' + punch + ')';
+    f.el.style.opacity = age > 1.1 ? String(1 - (age - 1.1) / 0.3) : '1';
+  });
+}
+
+/* ---------- ティッカー（§4）：既存feed枠の位置で1行、滞在10秒、タップで送り、状態ゲート付き ---------- */
+const GOLD_SPOTTED_LINE = '金カニの目撃情報が寄せられています。現場はこの浜です。';
+// 新規セリフ16本は文案待ち（文系担当）。場面とゲートだけをここに定め、文案が入るまでは出さない。
+// text が null の行はプールに入らない（プレースホルダー文は表示しない）。
+const PENDING_TICKER_LINES = [
+  { scene: '累計段階：処理数〜100',        gate: () => S.popped <= 100, text: null },
+  { scene: '累計段階：処理数〜1,000',      gate: () => S.popped > 100 && S.popped <= 1000, text: null },
+  { scene: '累計段階：処理数〜1万',        gate: () => S.popped > 1000 && S.popped <= 10000, text: null },
+  { scene: '累計段階：処理数〜10万',       gate: () => S.popped > 10000 && S.popped <= 100000, text: null },
+  { scene: '累計段階：処理数10万超',       gate: () => S.popped > 100000, text: null },
+  { scene: '強化所持：ハサミの握力',       gate: () => S.upg.power >= 1, text: null },
+  { scene: '強化所持：爆発の巻き込み範囲', gate: () => S.upg.radius >= 1, text: null },
+  { scene: '強化所持：会心のハサミ',       gate: () => S.upg.crit >= 1, text: null },
+  { scene: '強化所持：自動カニ砲',         gate: () => S.upg.auto >= 1, text: null },
+  { scene: '強化所持：会議の進行係',       gate: () => S.upg.fever >= 1, text: null },
+  { scene: '強化所持：金カニ目撃情報',     gate: () => S.upg.gold >= 1, text: null },
+  { scene: '強化所持：偉いカニ対策班',     gate: () => S.upg.boss >= 1, text: null },
+  { scene: 'フィーバー累計：1回以上',      gate: () => (S.feverCount || 0) >= 1, text: null },
+  { scene: 'フィーバー累計：10回以上',     gate: () => (S.feverCount || 0) >= 10, text: null },
+  { scene: '金カニバフ中専用',             gate: () => !!(buff && nowSec() < buff.until), text: null },
+  { scene: 'ボス撃破後のしばらく',         gate: () => !!(S.lastBossWinAt && Date.now() - S.lastBossWinAt < 120000), text: null },
+];
+// 金カニの出現・消滅noticeの文案も文案待ち（§2・§4）。出現は既存の目撃情報セリフを流用するので0本、
+// 消滅とバフ終了は流用で賄えないため null の間は表示しない。
+const GOLD_DESPAWN_LINE = null;   // 文案待ち：金カニ消滅notice（§2）
+const GOLD_BUFF_END_LINE = null;  // 文案待ち：金カニバフ終了notice（§2）
+let tickerIdx = -1;
+let tickerTimer = 0;
+let tickerFirstLine = null; // 起動時の挨拶（既存文）を最初の1本として見せる
+function tickerPool() {
+  const pool = FEED_LINES.filter((l) => {
+    if (l === GOLD_SPOTTED_LINE && buff && nowSec() < buff.until) return false; // 目撃情報は金カニ未取得の時だけ（§4）
+    return true;
+  });
+  PENDING_TICKER_LINES.forEach((p) => { if (p.text && p.gate()) pool.push(p.text); });
+  return pool;
+}
+function showTickerLine(text) {
+  const el = document.getElementById('ticker-line');
+  if (!el) return;
+  el.style.opacity = '0';
+  setTimeout(() => { el.textContent = text; el.style.opacity = '1'; }, 200); // 切替フェード0.4秒の前半
+}
+function advanceTicker() {
+  if (tickerFirstLine) { const t = tickerFirstLine; tickerFirstLine = null; showTickerLine(t); return; }
+  const pool = tickerPool();
+  if (!pool.length) return;
+  tickerIdx = (tickerIdx + 1) % pool.length;
+  showTickerLine(pool[tickerIdx]);
+}
 
 // 連鎖爆発：タップ起点から半径内を芋づるに。深くなるほど半径は減衰する
 function explode(crab, depth, isCrit) {
-  if (!crabs.includes(crab)) return;
+  if (!crabs.includes(crab) || crab.sinking) return;
   const pos = crab.group.position.clone(); pos.y += 0.5;
   const wasBoss = crab.boss;
   const wasGold = crab.kind === 'gold';
@@ -838,33 +1054,52 @@ function explode(crab, depth, isCrit) {
   S.dopa += gain; S.totalDopa += gain;
   S.popped++;
   if (!wasBoss) S.sinceBoss++;
+  if (wasBoss) S.lastBossWinAt = Date.now();
   updateUI();
   saveGame(); // 変更のたびに即時保存（localStorage同期書き込み）
+
+  // 音は数字より先に鳴らす（§1）。その直後にフローティング数字を出す
+  if (isCrit) sfxCrit(); else sfxPop(depth);
+  const sp = worldToScreen(pos, 0.25);
+  if (sp) {
+    const sx = sp.x + (Math.random() * 60 - 30); // 開始位置をずらして重なりを散らす（§1）
+    if (depth >= 3) addToAggregator(sx, sp.y, gain); // depth3以降は集約フローターへ（§1）
+    else spawnFloater(sx, sp.y, gain, isCrit ? 'crit' : 'normal');
+  }
   spawnRing(pos, wasGold || isFever());
 
-  // 演出
-  const tier = wasBoss ? 38 : wasGold ? 24 : isCrit ? 14 : 9;
+  // 演出：粒子は連鎖depthで減衰させる（§1。通常カニ depth 0=9／1=7／2=5／3以降=3）
+  const depthCount = [9, 7, 5, 3][Math.min(depth, 3)];
+  const tier = wasBoss ? 38 : wasGold ? (depth === 0 ? 24 : 12) : isCrit ? 14 : depthCount;
   spawnParticles(pos, wasGold ? 0xf2a007 : 0xe6392b, tier, wasBoss || isCrit);
   spawnParticles(pos, 0xfff3d6, Math.floor(tier / 2), false);
-  if (isCrit) sfxCrit(); else sfxPop(depth);
   addTrauma(wasBoss ? 0.85 : wasGold ? 0.5 : 0.3);
   hitstopUntil = Math.max(hitstopUntil, nowSec() + (wasBoss ? 0.1 : isCrit ? 0.05 : 0.03));
-  if (wasBoss) { buzz([200, 100, 200]); notice('偉いカニが退職しました。長い間お疲れさまでした。'); feed('速報：常務取締役カニ、退職。次の偉いカニの就任式が予定されています。'); }
+  if (wasBoss) {
+    buzz([200, 100, 200]);
+    // ボス撃破は専用画面で見せる（§2・§3）。実報酬＋既存セリフを流用
+    showEventScreen('偉いカニが退職しました', '+' + fmtVal(gain) + 'ドパ',
+      '速報：常務取締役カニ、退職。次の偉いカニの就任式が予定されています。');
+    sfxFever(); // 既存ジングルの流用（新規合成はしない、§2）
+  }
 
   if (wasGold) {
     const table = [{ m: 2, d: 15 }, { m: 3, d: 12 }, { m: 5, d: 10 }];
     const pick = table[Math.floor(Math.random() * table.length)];
-    buff = { mult: pick.m, until: nowSec() + pick.d };
+    buff = { mult: pick.m, until: nowSec() + pick.d, endNotified: false };
     sfxGold();
-    notice('金カニ効果：×' + pick.m + '（' + pick.d + '秒間）。カニたちがざわついています。');
+    notice('金カニ効果：×' + pick.m + '（' + pick.d + '秒間）。カニたちがざわついています。', 3200, PRIO.GOLD);
   }
 
+  // フィーバー予告：24連鎖の瞬間だけスロー＋ズーム（1回のフィーバーにつき1回、§2）
+  if (chain === 24 && !isFever()) {
+    slowUntil = nowSec() + (LOW_POWER ? 0.2 : 0.3);
+  }
   if (chain >= 25 && !isFever()) {
     feverUntil = nowSec() + feverDuration();
+    S.feverCount = (S.feverCount || 0) + 1;
     sfxFever(); buzz([60, 40, 60, 40, 120]);
-    document.getElementById('fever-banner').classList.remove('hidden');
-    feed('フィーバー会議が招集されました。全カニ出席です。');
-    setTimeout(() => document.getElementById('fever-banner').classList.add('hidden'), 1800);
+    showFeverBanner();
   }
 
   maybeSpawnBoss();
@@ -872,7 +1107,7 @@ function explode(crab, depth, isCrit) {
   const radius = chainRadius() * Math.pow(0.93, depth);
   const minRadius = chainRadius() * 0.4;
   const r = Math.max(radius, minRadius);
-  const neighbors = crabs.filter((c) => c.group.position.distanceTo(pos) <= r + (c.boss ? 1 : 0));
+  const neighbors = crabs.filter((c) => !c.sinking && c.group.position.distanceTo(pos) <= r + (c.boss ? 1 : 0));
   neighbors.forEach((n, i) => {
     setTimeout(() => explode(n, depth + 1, false), 70 * (i + 1));
   });
@@ -909,8 +1144,8 @@ function checkAchievements() {
   ACHIEVEMENTS.forEach((a) => {
     if (!S.ach[a.id] && a.test()) {
       S.ach[a.id] = true;
-      notice('実績解除：「' + a.name + '」');
-      feed('実績が1件、会議で承認されました。');
+      // 承認時は名前＋既存descを notice に格上げして出す（§4 型4-2）
+      notice('実績解除：「' + a.name + '」' + a.desc, 4200, PRIO.ACH);
       renderAchievements();
     }
   });
@@ -940,24 +1175,58 @@ function unlockedUpgrades() {
   }
   return list;
 }
+// 強化の効果量（§3）：木札への常時表示と購入ストリップの前値→後値で同じ実数を使う。書式は仕様固定
+function effectParts(id, lv) {
+  switch (id) {
+    case 'power':  return { label: 'タップ', value: '+' + fmtVal((1 + lv * 2) * prestigeMult()) + 'ドパ' };
+    case 'radius': return { label: '連鎖半径', value: (2.1 + lv * 0.35).toFixed(1) };
+    case 'crit':   return { label: '会心', value: fmtVal(Math.min(0.05 + lv * 0.03, 0.5) * 100) + '%・×5' };
+    case 'auto':   return { label: '自動', value: '毎秒 +' + fmtVal(lv * tapPower() * 0.35) + 'ドパ' };
+    case 'fever':  return { label: 'フィーバー', value: '×' + fmtVal(3 + lv * 0.5) + '・' + fmtVal(10 + lv * 1.5) + '秒' };
+    case 'gold':   return { label: '金カニ出現', value: fmtVal((0.02 + lv * 0.008) * 100) + '%' };
+    case 'boss':   return { label: 'ボスへの効き', value: (1 + lv) + '発分' };
+  }
+  return { label: '', value: '' };
+}
+// 購入の一拍（§3）：ゲームは止めず、強化タブ先頭の購入ストリップで前値→後値と既存descを見せる
+let buyStripTimer = null;
+function showBuyResult(u, lvBefore, lvAfter) {
+  const el = document.getElementById('buy-result');
+  if (!el) return;
+  const before = effectParts(u.id, lvBefore);
+  const after = effectParts(u.id, lvAfter);
+  el.innerHTML =
+    '<div class="buy-main">' + u.name + ' Lv.' + lvBefore + '→' + lvAfter + '／' +
+    after.label + ' ' + before.value + '→' + after.value + '</div>' +
+    '<div class="buy-desc">' + u.desc + '</div>';
+  el.classList.remove('hidden');
+  el.classList.add('fresh');
+  clearTimeout(buyStripTimer);
+  buyStripTimer = setTimeout(() => el.classList.remove('fresh'), 2200); // 強調は2.2秒だけ、文は次の購入まで残す
+}
 function renderUpgrades() {
   const box = document.getElementById('upgrades');
   box.innerHTML = '';
   const shownList = unlockedUpgrades();
   shownList.forEach((u) => {
     const cost = upgCost(u);
+    const eff = effectParts(u.id, S.upg[u.id]);
     const btn = document.createElement('button');
     btn.className = 'tag' + (S.dopa < cost ? ' cant' : '');
     btn.innerHTML =
       '<span><span class="tag-name">' + u.name + '</span><span class="tag-lv">Lv.' + S.upg[u.id] + '</span>' +
-      '<div class="tag-desc">' + u.desc + '</div></span>' +
+      '<div class="tag-desc">' + u.desc + '</div>' +
+      '<div class="tag-effect">いま ' + eff.label + ' ' + eff.value + '</div></span>' +
       '<span class="tag-cost">' + fmt(cost) + ' ドパ</span>';
     btn.addEventListener('click', () => {
       const c = upgCost(u);
       if (S.dopa < c) { notice('ドパが足りません。カニは無言でこちらを見ています。'); return; }
+      const lvBefore = S.upg[u.id];
       S.dopa -= c; S.upg[u.id]++;
-      sfxBuy(); feed(u.name + ' が Lv.' + S.upg[u.id] + ' になりました。カニに承認されました。');
+      sfxBuy();
+      showBuyResult(u, lvBefore, S.upg[u.id]); // 購入フィードバックはfeedではなく購入ストリップへ（§4）
       renderUpgrades(); updateUI(); saveGame();
+      syncAutoWorker();
     });
     box.appendChild(btn);
   });
@@ -977,8 +1246,11 @@ function updateUI() {
   document.getElementById('ui-persec').textContent = '毎秒 ' + fmt(autoPerSec() * currentMult());
   document.getElementById('ui-mult').textContent = '×' + (Math.round(currentMult() * 10) / 10);
   const bf = document.getElementById('ui-buff');
-  if (buff && nowSec() < buff.until) bf.textContent = '金カニバフ ×' + buff.mult + '（あと ' + Math.ceil(buff.until - nowSec()) + ' 秒）';
-  else bf.textContent = '';
+  // hud-sub の常駐表示：フィーバー残り秒と金カニバフを「／」で並べ、最大2項目まで（§2）
+  const items = [];
+  if (isFever()) items.push('フィーバー あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒');
+  if (buff && nowSec() < buff.until) items.push('金カニバフ ×' + buff.mult + '（あと ' + Math.ceil(buff.until - nowSec()) + ' 秒）');
+  bf.textContent = items.slice(0, 2).join('／');
   const stones = prestigeStones();
   document.getElementById('prestige-note').textContent =
     '転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + (Math.round(prestigeMult() * 10) / 10) +
@@ -996,20 +1268,85 @@ function updateFestival() {
   festivalParts.roofs.forEach((m) => { m.color.set(on ? 0xf2c230 : 0xffffff); });
 }
 
+/* ---------- 自動の可視化（§3「働く存在」） ----------
+   自動カニ砲 Lv.1以上で屋台の脇に「自動係」カニを常駐させ、1秒ごとの働きを見せる。
+   経済は現行の連続加算のまま変えない（可視化だけを足す。処理数・連鎖には影響させない）。 */
+let autoWorker = null;
+let autoTickTimer = 0;
+let autoHopAt = -1;
+function syncAutoWorker() {
+  const want = !!(S && S.upg.auto >= 1);
+  if (want && !autoWorker && crabProto && scene) {
+    autoWorker = makeCrab('normal');
+    if (!autoWorker) return;
+    autoWorker.scale.setScalar(autoWorker.userData.baseScale * 0.7); // 通常カニより小さくてよい
+    autoWorker.position.set(3.55, 0, -3.35); // 屋台（x=5.0）の脇の定位置
+    autoWorker.rotation.y = -0.25;
+    scene.add(autoWorker);
+  } else if (!want && autoWorker) {
+    scene.remove(autoWorker);
+    autoWorker = null;
+  }
+}
+function autoWorkerTick(rawDt, t) {
+  if (!autoWorker) return;
+  // 跳ねの最中は y を持ち上げる（0.18秒で +0.06）
+  if (autoHopAt >= 0) {
+    const k = (t - autoHopAt) / 180;
+    if (k >= 1) { autoWorker.position.y = 0; autoHopAt = -1; }
+    else autoWorker.position.y = Math.sin(k * Math.PI) * 0.06;
+  }
+  autoTickTimer -= rawDt;
+  if (autoTickTimer > 0) return;
+  autoTickTimer = 1.0;
+  autoHopAt = t;
+  // 近くの通常カニ1匹へ小さい光の輪を出す
+  let target = null, bestD = Infinity;
+  crabs.forEach((c) => {
+    if (c.kind !== 'normal' || c.sinking) return;
+    const d = c.group.position.distanceTo(autoWorker.position);
+    if (d < bestD) { bestD = d; target = c; }
+  });
+  if (target) spawnRing(target.group.position.clone(), false);
+  // その1秒の自動獲得分を集約フローターで見せる（17px・藍色はCSS側 kind-auto）
+  const sp = worldToScreen(autoWorker.position, 0.55);
+  if (sp) spawnFloater(sp.x, sp.y, autoPerSec() * currentMult(), 'auto');
+}
+
 function prestigeStones() {
   return Math.floor(Math.sqrt(S.totalDopa / 100000));
 }
+let prestigeArmed = false;
+let prestigeArmTimer = null;
 function doPrestige() {
   const gain = prestigeStones();
   if (gain <= 0) { notice('まだ転生できません。カニとして生まれ直すには総ドパ10万が必要です。'); return; }
-  if (!window.confirm('転生しますか？ ドパと強化は消えますが、転生石 +' + gain + ' と永久倍率が残ります。カニとしての記憶はほぼ消えます。')) return;
+  const btn = document.getElementById('btn-prestige');
+  // 世界の外のOSダイアログ（window.confirm）は廃止し、事務所タブ内の二段確認に変える（§3）
+  if (!prestigeArmed) {
+    prestigeArmed = true;
+    btn.textContent = '本当に転生しますか？（もう1回押すと実行。石 +' + gain + '）';
+    clearTimeout(prestigeArmTimer);
+    prestigeArmTimer = setTimeout(() => {
+      prestigeArmed = false;
+      btn.textContent = '転生する（カニとして生まれ直す）';
+    }, 4000);
+    return;
+  }
+  clearTimeout(prestigeArmTimer);
+  prestigeArmed = false;
+  btn.textContent = '転生する（カニとして生まれ直す）';
+  const beforeMult = prestigeMult();
   S.dopa = 0; S.totalDopa = 0; S.popped = 0; S.sinceBoss = 0; S.bossRetryAt = null;
   Object.keys(S.upg).forEach((k) => { S.upg[k] = 0; });
   S.stones += gain;
   crabs.slice().forEach(removeCrab);
   bossObj = null; chain = 0; buff = null; feverUntil = 0;
-  notice('転生しました。新しいカニの人生の始まりです。前世より少し偉くなりました。');
-  feed('転生の儀式が終わりました。カニ全員が拍手しています（ハサミで）。');
+  syncAutoWorker(); // 自動係も転生でいなくなる
+  // 結果は専用画面で見せる（§3）。セリフは既存の転生セリフを流用
+  showEventScreen('転生しました',
+    '転生石 +' + gain + '／永久倍率 ×' + fmtVal(beforeMult) + '→' + fmtVal(prestigeMult()),
+    '新しいカニの人生の始まりです。前世より少し偉くなりました。');
   checkAchievements(); renderUpgrades(); updateUI(); saveGame();
 }
 
@@ -1038,12 +1375,13 @@ function pickCrab(clientX, clientY) {
   const hits = raycaster.intersectObjects(meshes, false);
   for (let i = 0; i < hits.length; i++) {
     const crab = crabFromObject(hits[i].object);
-    if (crab && crabs.includes(crab)) return crab;
+    if (crab && crabs.includes(crab) && !crab.sinking) return crab;
   }
   // 第2段：指の大きさに合わせた画面距離フォールバック（カニ本体より広く取る）
   const v = new THREE.Vector3();
   let best = null, bestD = Infinity;
   crabs.forEach((c) => {
+    if (c.sinking) return;
     v.copy(c.group.position); v.y += 0.3; v.project(camera);
     if (v.z > 1) return;
     const sx = (v.x * 0.5 + 0.5) * rect.width;
@@ -1080,15 +1418,40 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ================= メインループ =================
+// ボス体力バー（§2）：ボス出現中だけ、頭上に名前・体力・残り秒を1要素で投影表示する
+function updateBossBar() {
+  const el = document.getElementById('boss-bar');
+  if (!bossObj || !crabs.includes(bossObj)) { el.classList.add('hidden'); return; }
+  const sp = worldToScreen(bossObj.group.position, 1.05);
+  if (!sp) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.style.left = sp.x + 'px';
+  el.style.top = sp.y + 'px';
+  document.getElementById('boss-hp-fill').style.width =
+    Math.max(0, Math.min(100, (bossObj.hp / bossObj.maxHp) * 100)) + '%';
+  document.getElementById('boss-time').textContent =
+    'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (bossObj.bornAt || nowSec())))) + ' 秒';
+}
 let lastT = performance.now();
 let uiTimer = 0;
-let feedTimer = 14;
+const BASE_FOV = 50;
 function loop(t) {
   requestAnimationFrame(loop);
   const rawDt = Math.min(0.05, (t - lastT) / 1000);
   lastT = t;
   const frozen = nowSec() < hitstopUntil;
-  const dt = frozen ? 0 : rawDt;
+  // フィーバー予告のスロー（§2）：時間倍率0.35。ヒットストップとは別に効かせる
+  const slowmo = nowSec() < slowUntil;
+  const dt = frozen ? 0 : rawDt * (slowmo ? 0.35 : 1);
+  // カメラズーム×1.15まで（低負荷モードではズームなし）
+  const targetFov = (slowmo && !LOW_POWER) ? BASE_FOV / 1.15 : BASE_FOV;
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, rawDt * 14);
+    camera.updateProjectionMatrix();
+  } else if (camera.fov !== targetFov) {
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
+  }
 
   if (autoPerSec() > 0) {
     const gain = autoPerSec() * currentMult() * rawDt;
@@ -1099,7 +1462,9 @@ function loop(t) {
   if (spawnTimer <= 0) {
     spawnTimer = 0.9 + Math.random() * 0.9;
     const kind = Math.random() < goldChance() ? 'gold' : 'normal';
-    spawnCrab(kind);
+    const spawned = spawnCrab(kind);
+    // 金カニ出現notice：既存の目撃情報セリフを流用する（§2・§4）
+    if (kind === 'gold' && spawned) notice(GOLD_SPOTTED_LINE, 3200, PRIO.GOLD);
   }
 
   // カニの移動：静的モデルで脚は動かせないので、連続移動をやめて断続移動にする。
@@ -1145,14 +1510,44 @@ function loop(t) {
   }
   if (seaTex) seaTex.offset.x = (t / 1000) * 0.008;
 
+  // 金カニの寿命（§2）：出現から13秒で砂へ沈んで消える。残り2秒は点滅、脈動は常時
+  crabs.slice().forEach((c) => {
+    if (c.kind !== 'gold') return;
+    const age = nowSec() - (c.bornAt || nowSec());
+    if (c.sinking) {
+      const k = (nowSec() - c.sinking) / 0.4;
+      c.group.position.y = -0.3 * Math.min(1, k); // 0.4秒かけて沈む
+      if (k >= 1) {
+        removeCrab(c);
+        if (GOLD_DESPAWN_LINE) notice(GOLD_DESPAWN_LINE, 3200, PRIO.GOLD); // 文案待ちの間は出さない
+      }
+      return;
+    }
+    if (age >= 13) { c.sinking = nowSec(); return; }
+    const pulse = 1 + 0.07 * Math.sin(nowSec() * Math.PI * 2 / 0.9); // 脈動（周期0.9秒）
+    c.group.scale.setScalar(c.group.userData.baseScale * pulse);
+    if (age > 11) c.group.visible = Math.floor(nowSec() / 0.15) % 2 === 0; // 残り2秒は0.15秒間隔で点滅
+  });
+  // 金カニバフの終了通知（§2）：文案待ちの間は出さない
+  if (buff && !buff.endNotified && nowSec() >= buff.until) {
+    buff.endNotified = true;
+    if (GOLD_BUFF_END_LINE) notice(GOLD_BUFF_END_LINE, 3200, PRIO.GOLD);
+  }
+
   if (bossObj && bossObj.bornAt && nowSec() - bossObj.bornAt > 30) {
-    feed('常務取締役カニは次の会議へ去りました。損失はありません。あと15匹処理すると、また来ます。');
     notice('偉いカニは帰りました。損失なし。15匹処理すると再挑戦できます。');
     const b = bossObj; removeCrab(b);
     S.bossRetryAt = S.popped + 15;
   }
 
-  if (chainTimer > 0) { chainTimer -= rawDt; if (chainTimer <= 0) chain = 0; }
+  if (chainTimer > 0) {
+    chainTimer -= rawDt;
+    if (chainTimer <= 0) {
+      chain = 0;
+      chainSeq++; // 連鎖が切れたら集約フローターを締める（§1）
+      if (aggFloater) aggFloater.final = true;
+    }
+  }
 
   for (let i = rings.length - 1; i >= 0; i--) {
     const r = rings[i];
@@ -1186,8 +1581,14 @@ function loop(t) {
 
   uiTimer -= rawDt;
   if (uiTimer <= 0) { uiTimer = 0.25; updateUI(); }
-  feedTimer -= rawDt;
-  if (feedTimer <= 0) { feedTimer = 16 + Math.random() * 10; feed(FEED_LINES[Math.floor(Math.random() * FEED_LINES.length)]); }
+  // ティッカー（§4）：滞在10秒で回転。バナー・専用画面の表示中は回転を止める
+  if (!bannerActive() && !eventActive()) {
+    tickerTimer -= rawDt;
+    if (tickerTimer <= 0) { tickerTimer = 10; advanceTicker(); }
+  }
+  updateFloaters();
+  updateBossBar();
+  autoWorkerTick(rawDt, t);
 
   renderer.render(scene, camera);
 }
@@ -1246,6 +1647,7 @@ async function init() {
     S = defaultState();
     crabs.slice().forEach(removeCrab);
     chain = 0; buff = null; feverUntil = 0;
+    syncAutoWorker();
     renderUpgrades(); renderAchievements(); updateUI();
     notice('記録を消しました。カニたちは何事もなかった顔をしています。');
   });
@@ -1253,13 +1655,29 @@ async function init() {
   const wrap = document.getElementById('stage-wrap');
   wrap.addEventListener('pointerdown', onPointerDown);
 
+  // v3.2：フローティング数字のプール、ティッカーのタップ送り、専用画面のタップ消去
+  initFloaters();
+  const feedEl = document.getElementById('feed');
+  feedEl.addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation(); // ティッカー送りはカニのタップにしない
+    tickerTimer = 10;
+    advanceTicker();
+  });
+  document.getElementById('event-screen').addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation();
+    dismissEventScreen();
+  });
+
   renderUpgrades(); renderAchievements(); updateUI();
   // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
   loadCrabModel().then((ok) => {
-    if (ok) { for (let i = 0; i < 6; i++) spawnCrab('normal'); }
+    if (ok) { for (let i = 0; i < 6; i++) spawnCrab('normal'); syncAutoWorker(); }
     else notice('カニの3Dモデルが読み込めませんでした。通信環境を変えて開き直してください。', 6000);
   });
-  feed(loaded ? 'おかえりなさい。カニ経済はあなたを待っていました。' : 'カニ水産経済研究所へようこそ。まずカニをタップしてください。それが経済です。');
+  // ティッカーの最初の1本は既存の挨拶文（流用）
+  tickerFirstLine = loaded ? 'おかえりなさい。カニ経済はあなたを待っていました。' : 'カニ水産経済研究所へようこそ。まずカニをタップしてください。それが経済です。';
+  tickerTimer = 10;
+  advanceTicker();
 
   setInterval(saveGame, 5000);
   window.addEventListener('beforeunload', () => { saveGame(); });

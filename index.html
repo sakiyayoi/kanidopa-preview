@@ -27,9 +27,15 @@
       <div id="hud-sub"><span id="ui-persec">毎秒 0</span><span id="hud-sep">／</span><span id="ui-mult">×1</span><span id="ui-buff"></span></div>
     </div>
 
-    <div id="fever-banner" class="hidden">フィーバー会議 開催中</div>
+    <div id="fever-banner" class="hidden"><div id="fever-title">フィーバー会議 開催中</div><div id="fever-sub"></div></div>
     <div id="notice-board" class="hidden"></div>
-    <div id="feed"></div>
+    <!-- v3.2：ボス体力バー（ボス出現中だけ頭上に投影表示する1要素） -->
+    <div id="boss-bar" class="hidden"><span id="boss-name">常務取締役カニ</span><span id="boss-hp-track"><span id="boss-hp-fill"></span></span><span id="boss-time"></span></div>
+    <!-- v3.2：専用画面（ボス撃破・転生の結果だけ） -->
+    <div id="event-screen" class="hidden"><div id="event-title"></div><div id="event-main"></div><div id="event-sub"></div></div>
+    <!-- v3.2：フローティング数字のプール置き場 -->
+    <div id="floaters"></div>
+    <div id="feed"><div id="ticker-line" class="feed-item"></div></div>
     <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
 
     <!-- 屋台の暖簾：めくると強化・実績・設定のシートが出る -->
@@ -49,6 +55,8 @@
     </nav>
     <div id="sheet-body">
       <section class="tab-page" id="tab-upgrades">
+        <!-- v3.2：購入の一拍を見せる購入ストリップ（1個だけ） -->
+        <div id="buy-result" class="hidden"></div>
         <div id="upgrades"></div>
       </section>
       <section class="tab-page hidden" id="tab-ach">
