@@ -22,32 +22,49 @@ body {
 }
 #game-canvas { display: block; width: 100%; height: 100%; }
 
-/* ---------- 固定UI：ドパ残高だけ大きく ---------- */
+/* ---------- ラン中HUD（UI整理 §1.1）：左上ドパ＋状態サブ行だけ ---------- */
 #hud {
   position: absolute; top: 0; left: 0; right: 0;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 0;
+  padding: calc(16px + env(safe-area-inset-top)) 16px 0;
   pointer-events: none; z-index: 6;
 }
 #hud-dopa-row {
-  display: flex; align-items: baseline; gap: 10px;
+  display: flex; align-items: baseline; gap: 6px;
   color: #1d3557;
   text-shadow: 0 2px 0 rgba(255, 251, 238, 0.85), 0 0 14px rgba(255, 251, 238, 0.65);
 }
-#hud-dopa-label { font-size: 17px; font-weight: 900; letter-spacing: 3px; }
 #ui-dopa {
   font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
-  font-size: 44px; font-weight: 800; line-height: 1.05;
+  font-size: 32px; font-weight: 800; line-height: 1.05;
   font-variant-numeric: tabular-nums; word-break: break-all;
 }
+#hud-dopa-unit { font-size: 14px; font-weight: 900; }
 #hud-sub {
-  margin-top: 2px;
-  font-size: 16px; font-weight: 700; color: #1d3557;
+  margin-top: 8px;
+  font-size: 14px; font-weight: 700; color: #1d3557;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
 }
-#hud-sep { margin: 0 6px; }
-#ui-buff { margin-left: 10px; font-weight: 900; color: #8a5d00; }
+#hud-sub.hidden { display: none; }
+#ui-buff { font-weight: 900; color: #8a5d00; }
 #ui-buff:empty { display: none; }
+
+/* ---------- 注文票ピル（UI整理 §1.2）：立て看板と同じ画材の小さな注文票 ---------- */
+#order-pill {
+  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px;
+  height: 40px; max-width: 210px; z-index: 6;
+  display: flex; align-items: center; padding: 0 12px;
+  background: #f3e3bc; color: #1d3557;
+  border: 3px solid #1d3557;
+  font-size: 16px; font-weight: 900; white-space: nowrap; overflow: hidden;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#order-pill.hidden { display: none; }
+
+/* ---------- シート・専用画面の表示中は裏側を止める（UI整理 §4.3） ---------- */
+body.sheet-on #hud, body.sheet-on #feed, body.sheet-on #sheet-open { display: none; }
+body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
+#event-screen { pointer-events: auto; }
 
 /* ---------- フィーバー：箱ではなく文字そのものが祭り ---------- */
 #fever-banner {
@@ -147,15 +164,19 @@ body {
 }
 #notice-board.hidden { display: none; }
 
-/* ---------- 実況ティッカー（v3.2）：箱を持たない文字だけ、1行・タップで送れる ---------- */
+/* ---------- 実況ティッカー（UI整理 §1.4）：行の背後にだけ帯を敷き、文字は白。タップで送れる ---------- */
 #feed {
-  position: absolute; left: 14px; bottom: calc(74px + env(safe-area-inset-bottom));
-  z-index: 4; pointer-events: auto; max-width: 86%;
+  position: absolute; left: 16px; bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 4; pointer-events: auto; max-width: calc(100% - 32px);
   cursor: pointer;
+  background: rgba(29, 53, 87, 0.55);
+  min-height: 28px; padding: 3px 10px;
+  display: flex; align-items: center;
 }
+/* ラン中は下端16pxの帯に収める（ラン中は暖簾ボタンが出ないので重ならない） */
+body.in-run #feed { bottom: calc(16px + env(safe-area-inset-bottom)); }
 .feed-item {
-  font-size: 14px; font-weight: 700; color: #1d3557; line-height: 1.45;
-  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 9px rgba(255, 251, 238, 0.7);
+  font-size: 14px; font-weight: 700; color: #ffffff; line-height: 1.35;
 }
 #ticker-line { transition: opacity 0.4s ease; }
 
@@ -199,6 +220,8 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 #sheet.hidden { display: none; }
+/* 精算ビューは全画面（UI整理 §2.1）。背後に3Dシーンを残さない */
+#sheet.view-settle { top: 0; height: 100vh; height: 100dvh; max-height: 100dvh; }
 #sheet-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 16px 4px;
@@ -216,10 +239,10 @@ body {
 #sheet-close:active { background: #274b77; }
 #sheet-tabs { display: flex; gap: 10px; padding: 10px 16px 2px; }
 .sheet-tab {
-  flex: 1 1 0; min-height: 48px;
+  flex: 1 1 0; height: 44px; min-height: 44px;
   font-family: inherit; font-size: 16px; font-weight: 900;
   color: #3a2413; background: #c49a63; border: none; cursor: pointer;
-  padding: 10px 4px;
+  padding: 0 4px;
 }
 .sheet-tab.active { background: #fffbee; color: #1d3557; }
 #sheet-body {
@@ -231,13 +254,13 @@ body {
 /* 木札：紐で吊られた札。札ごとに箱の影や枠は付けず、板の上に直接並ぶ */
 .tag {
   position: relative;
-  width: 100%; text-align: left; cursor: pointer;
+  width: 100%; text-align: left;
   font-family: inherit; color: #2b1c10;
   background: #dcb87e;
   border: none;
   padding: 20px 14px 12px; margin-bottom: 14px;
   min-height: 64px;
-  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  display: block;
 }
 .tag::before { /* 吊り紐 */
   content: ""; position: absolute; top: 0; left: 50%;
@@ -250,17 +273,22 @@ body {
 }
 .tag:nth-child(odd) { transform: rotate(-0.4deg); }
 .tag:nth-child(even) { transform: rotate(0.35deg); }
-.tag:active { background: #e8cc96; }
-.tag.cant { opacity: 0.72; }
-.tag-name { font-size: 19px; font-weight: 900; }
-.tag-lv {
-  font-size: 13px; font-weight: 900; color: #fffbee; background: #1d3557;
-  padding: 2px 8px; margin-left: 8px; vertical-align: 2px;
-}
+/* 木札の情報は3行＋購入ボタンで完結させる（UI整理 §3.3）。価格はボタンの中にだけ出す */
+.tag-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.tag-name { font-size: 20px; font-weight: 900; }
+.tag-lv2 { font-size: 14px; font-weight: 900; color: #1d3557; white-space: nowrap; }
 .tag-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 3px; }
-.tag-effect { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 3px; color: #1d3557; font-variant-numeric: tabular-nums; }
-.tag-cost { font-size: 18px; font-weight: 900; white-space: nowrap; font-variant-numeric: tabular-nums; }
-div.tag { cursor: default; }
+.tag-now { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 4px; }
+.tag-next { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 3px; color: #1d3557; font-variant-numeric: tabular-nums; }
+.tag-buy {
+  width: 100%; height: 44px; margin-top: 10px;
+  font-family: inherit; font-size: 16px; font-weight: 900;
+  color: #fffbee; background: #1d3557; border: none; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.tag-buy:active { background: #274b77; }
+.tag-buy:disabled { opacity: 0.5; cursor: default; }
+.tag-buy:disabled:active { background: #1d3557; }
 
 /* 購入ストリップ（v3.2）：木札風の単独要素。高さ固定64pxで、購入の一拍だけを見せる */
 #buy-result {
@@ -326,16 +354,31 @@ div.tag { cursor: default; }
   padding-top: 10px; border-top: 2px solid rgba(84, 56, 26, 0.5);
 }
 
-@media (max-width: 360px) {
-  #ui-dopa { font-size: 38px; }
-  .tag-name { font-size: 18px; }
-}
-
 /* ---------- セッション版：暖簾ボタンはラン中だけ隠す ---------- */
 #sheet-open.hidden { display: none; }
 
-/* ---------- セッション版：精算シートと屋台ボード（SESSION_SPEC §5・§6） ---------- */
-.board-yp { font-size: 16px; font-weight: 900; color: #fffbee; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+/* ---------- セッション版：精算シートと屋台ボード（SESSION_SPEC §5・§6／UI整理 §2・§3） ---------- */
+/* ボードの要約行はランクと営業日数だけ（UI整理 §3.4） */
+#board-summary { font-size: 16px; font-weight: 700; color: #fffbee; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+/* ボードの下端固定バー（UI整理 §3.1）：左に所持YP、右に「開店する」。合計72px以内 */
+#board-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 16px calc(6px + env(safe-area-inset-bottom));
+  border-top: 3px solid rgba(84, 56, 26, 0.6);
+}
+#board-bar.hidden { display: none; }
+#board-bar-yp { font-size: 20px; font-weight: 900; color: #fffbee; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#board-bar .tag-btn { flex: 1 1 auto; width: auto; height: 56px; min-height: 56px; padding: 0 14px; }
+#board-bar .tag-btn::before { display: none; }
+/* 精算の下部固定ボタン（UI整理 §2.4）：縦並び、下が主ボタン「屋台ボードへ」 */
+#settle-actions {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 3px solid rgba(84, 56, 26, 0.6);
+}
+#settle-actions.hidden { display: none; }
+#settle-actions .tag-btn { height: 56px; min-height: 56px; white-space: nowrap; }
+#settle-actions .tag-btn::before { display: none; }
 .branch-title {
   font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", serif;
   font-size: 20px; font-weight: 800; color: #fffbee;
@@ -367,7 +410,6 @@ div.tag { cursor: default; }
 .settle-best { font-size: 15px; font-weight: 900; color: #fffbee; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .settle-ach-title { font-size: 16px; font-weight: 900; color: #fffbee; margin-top: 16px; }
 .settle-ach { font-size: 14px; font-weight: 700; color: #fffbee; line-height: 1.55; margin-top: 4px; }
-.settle-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
 .settle-empty { font-size: 15px; font-weight: 700; color: #fffbee; line-height: 1.6; margin-bottom: 14px; }
 .place-row { margin-bottom: 14px; }
 .place-name { font-size: 16px; font-weight: 900; color: #fffbee; }

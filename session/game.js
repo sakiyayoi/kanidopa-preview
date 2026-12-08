@@ -896,18 +896,19 @@ function buildMilestoneBoard() {
 }
 function updateMilestoneBoard(force) {
   if (!boardCanvas || !S) return;
-  // セッション版の立て看板は「本日の注文票」（SESSION_SPEC §1・§2.1）。営業日数と注文と残り秒を常時出す
-  const title = '― 本日の注文票 ―';
+  // UI整理 §1.2：立て看板は数値の役割を降りる。出すのは世界の札（屋台のメニュー）だけ。
+  // 残り時間と注文進捗の正は DOM の注文票ピル（#order-pill）
+  const title = '― 屋台のメニュー ―';
   let l1, l2, l3;
-  if (phase === 'run' && run) {
-    l1 = '営業 ' + run.day + '日目／注文：カニ ' + fmtInt(run.order.target) + '匹分';
-    if (runPhaseName() === 'last') l2 = 'ラストオーダー（あと ' + Math.max(0, Math.ceil(run.dur - run.t)) + '秒）';
-    else l2 = '実績 ' + run.poppedRun + '匹／あと ' + Math.max(0, Math.ceil(run.dur - run.t)) + '秒';
-    l3 = isFever() ? 'フィーバー会議 開催中 あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒' : '累計のカニ処理数 ' + fmtInt(S.popped) + ' 匹';
+  if (phase === 'run' && run && runPhaseName() === 'last') {
+    // ラストオーダーの札は世界の演出として残す（秒数はピルだけに出す）
+    l1 = 'ラストオーダー';
+    l2 = 'カニ汁 300円';
+    l3 = '甲羅磨き 500円';
   } else {
-    l1 = '営業 ' + (S.runCount + 1) + '日目の準備中';
-    l2 = '屋台ポイント ' + fmtInt(S.yp) + ' YP／ランク ' + S.rank;
-    l3 = '累計のカニ処理数 ' + fmtInt(S.popped) + ' 匹';
+    l1 = 'カニ汁 300円';
+    l2 = '甲羅磨き 500円';
+    l3 = '会議場はこちら';
   }
   const key = title + '|' + l1 + '|' + l2 + '|' + l3;
   if (!force && key === boardLastText) return;
@@ -1163,6 +1164,8 @@ function startRun() {
   phase = 'run';
   S.lastRun = { interrupted: true, day: run.day }; // 異常終了の検出用（§8）。精算で settled に変わる
   document.getElementById('sheet').classList.add('hidden');
+  document.body.classList.remove('sheet-on'); // シートを閉じたので裏側の停止を解く（UI整理 §4.3）
+  document.body.classList.add('in-run'); // ティッカー帯を下端16pxへ寄せる（UI整理 §1.4）
   document.getElementById('sheet-open').classList.add('hidden');
   spawnTimer = 0.3;
   for (let i = 0; i < 4; i++) spawnCrab('normal');
@@ -1215,6 +1218,7 @@ function endRun() {
   S.dopa = 0;
   run = null;
   phase = 'settle';
+  document.body.classList.remove('in-run');
   syncAutoWorker();
   saveGame();
   renderSettlement(); renderBoard(); renderPlacement(); updateUI();
@@ -1224,10 +1228,12 @@ function endRun() {
 function renderSettlement() {
   const box = document.getElementById('settlement');
   if (!box) return;
+  const acts = document.getElementById('settle-actions');
   if (!lastSummary) {
     box.innerHTML = '<div class="settle-empty">まだ営業していません。屋台ボードで仕込みをして、開店しましょう。</div>' +
       '<button type="button" class="tag-btn" id="btn-start-run">開店する（営業 ' + (S.runCount + 1) + '日目）</button>';
     document.getElementById('btn-start-run').addEventListener('click', startRun);
+    if (acts) { acts.innerHTML = ''; acts.classList.add('hidden'); }
     return;
   }
   const sm = lastSummary;
@@ -1243,17 +1249,22 @@ function renderSettlement() {
   html += '<div class="settle-order">本日の注文：カニ ' + fmtInt(sm.target) + '匹分 → 実績 ' + fmtInt(sm.poppedRun) + '匹 ／ ' +
     (sm.achieved ? '<span class="settle-stamp">注文達成</span>' : '未達') + '</div>';
   if (!sm.achieved) html += '<div class="settle-note">あと' + (sm.target - sm.poppedRun) + '匹で注文達成でした。カニは帰りました。</div>';
-  html += '<div class="settle-verdict">' + verdict + '</div>';
-  // 発生源7行：金額の降順、比率バー付き（§5.1）
-  sm.rows.slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
-    const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
-    html += '<div class="settle-row"><span class="settle-name">' + row.name + '</span>' +
-      '<span class="settle-count">' + row.count + '</span>' +
-      '<span class="settle-dopa">' + fmtVal(Math.floor(row.dopa)) + 'ドパ</span>' +
-      '<span class="settle-pct">' + pct + '%</span></div>' +
-      '<div class="settle-bar"><span style="width:' + Math.max(0, Math.min(100, total > 0 ? row.dopa / total * 100 : 0)) + '%"></span></div>';
-  });
-  if (sm.goldSeen > 0) html += '<div class="settle-note">金カニバフの残りは持ち越せません。カニの都合です。</div>'; // §3.4の注記
+  if (total <= 0) {
+    // 0ドパの日（UI整理 §2.3）：空の内訳は見せず、事務文の行を1行だけ出す。総評も出さない
+    html += '<div class="settle-note">本日の処理はありませんでした。</div>';
+  } else {
+    html += '<div class="settle-verdict">' + verdict + '</div>';
+    // 発生源7行：金額の降順、比率バー付き（§5.1）
+    sm.rows.slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
+      const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
+      html += '<div class="settle-row"><span class="settle-name">' + row.name + '</span>' +
+        '<span class="settle-count">' + row.count + '</span>' +
+        '<span class="settle-dopa">' + fmtVal(Math.floor(row.dopa)) + 'ドパ</span>' +
+        '<span class="settle-pct">' + pct + '%</span></div>' +
+        '<div class="settle-bar"><span style="width:' + Math.max(0, Math.min(100, total > 0 ? row.dopa / total * 100 : 0)) + '%"></span></div>';
+    });
+    if (sm.goldSeen > 0) html += '<div class="settle-note">金カニバフの残りは持ち越せません。カニの都合です。</div>'; // §3.4の注記
+  }
   // 変換の見せ方（§5.1・反証4）：合計を大きく先に → 矢印 → YPは「+○○」の獲得として
   html += '<div class="settle-total-label">本日のドパ合計</div>';
   html += '<div class="settle-total">' + fmtVal(Math.floor(total)) + 'ドパ</div>';
@@ -1269,24 +1280,39 @@ function renderSettlement() {
     html += '<div class="settle-ach-title">実績の承認</div>';
     sm.ach.forEach((a) => { html += '<div class="settle-ach">実績解除：「' + a.name + '」' + a.desc + '</div>'; });
   }
-  html += '<div class="settle-btns">' +
-    '<button type="button" class="tag-btn" id="btn-to-board">屋台ボードへ</button>' +
-    '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ（営業 ' + (S.runCount + 1) + '日目）</button></div>';
   box.innerHTML = html;
-  document.getElementById('btn-to-board').addEventListener('click', () => switchSheetTab('board'));
-  document.getElementById('btn-next-run').addEventListener('click', startRun);
+  // ボタンはシート下部に固定（UI整理 §2.4）：縦並びで、一番下が主ボタン「屋台ボードへ」
+  if (acts) {
+    acts.innerHTML =
+      '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ（営業 ' + (S.runCount + 1) + '日目）</button>' +
+      '<button type="button" class="tag-btn" id="btn-to-board">屋台ボードへ</button>';
+    document.getElementById('btn-to-board').addEventListener('click', () => switchSheetTab('board'));
+    document.getElementById('btn-next-run').addEventListener('click', startRun);
+    acts.classList.toggle('hidden', sheetTab !== 'settle');
+  }
 }
 function switchSheetTab(name) {
   sheetTab = name;
   document.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
+  // 精算ビューは全画面（UI整理 §2.1）。固定バー類は表示中のビューにだけ出す
+  document.getElementById('sheet').classList.toggle('view-settle', name === 'settle');
+  document.getElementById('board-bar').classList.toggle('hidden', name !== 'board');
+  const acts = document.getElementById('settle-actions');
+  if (acts) acts.classList.toggle('hidden', !(name === 'settle' && lastSummary));
   if (name === 'board') { renderBoard(); renderPlacement(); }
   if (name === 'settle') renderSettlement();
 }
 function openSheet(name) {
   document.getElementById('sheet').classList.remove('hidden');
-  document.getElementById('sheet-open').classList.remove('hidden');
-  switchSheetTab(name || 'settle');
+  document.getElementById('sheet-open').classList.remove('hidden'); // シートを閉じた後に暖簾へ戻れるよう戻しておく（シート表示中は body.sheet-on で隠れる）
+  // シート表示中は背後のHUD・ティッカーを消し、裏側の操作を止める（UI整理 §2.1・§4.3）
+  document.body.classList.add('sheet-on');
+  switchSheetTab(name || 'board'); // 開いた時の初期選択は屋台ボード（UI整理 §4.2）
+}
+function closeSheet() {
+  document.getElementById('sheet').classList.add('hidden');
+  document.body.classList.remove('sheet-on');
 }
 
 function currentMult() {
@@ -1340,6 +1366,7 @@ function spawnCrab(kind) {
   pickCrabTarget(crab);
   // タップ判定は判定ボックスだけに crabRef を付ける（§7-3）
   if (group.userData.hitbox) group.userData.hitbox.userData.crabRef = crab;
+  ensureHitboxMin(crab);
   animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
   crabs.push(crab);
   // 金カニ出現時は Snap を1回（目撃の合図、§2）
@@ -1448,10 +1475,11 @@ function showEventScreen(title, main, sub) {
   bannerSeq++; document.getElementById('fever-banner').classList.add('hidden'); bannerUntil = 0;
   hideNotice();
   el.classList.remove('hidden');
+  document.body.classList.add('event-on'); // 専用画面の表示中は裏側の操作を止める（UI整理 §4.3）
   eventShownAt = nowSec();
   eventUntil = eventShownAt + 2.2;
   const seq = ++eventSeq;
-  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; } }, 2200);
+  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; document.body.classList.remove('event-on'); } }, 2200);
 }
 function dismissEventScreen() {
   if (!eventActive()) return;
@@ -1459,6 +1487,7 @@ function dismissEventScreen() {
   eventSeq++;
   eventUntil = 0;
   document.getElementById('event-screen').classList.add('hidden');
+  document.body.classList.remove('event-on');
 }
 
 /* ---------- フローティング数字（§1）：DOMプール再利用、同時12個（低負荷8個）、寿命1.4秒 ---------- */
@@ -1515,7 +1544,7 @@ function spawnFloater(x, y, value, kind) {
     if (best) { best.value += value; renderFloater(best); }
     return;
   }
-  f.active = true; f.value = value; f.x = x; f.y = y;
+  f.active = true; f.value = value; f.x = x; f.y = Math.max(y, 120); // UI整理 §1.5：上端120pxの帯（ドパ表示とピルの占有域）には出さない
   f.drift = (Math.random() * 2 - 1) * 24;
   f.born = performance.now();
   f.el.className = 'floater kind-' + f.kind;
@@ -1537,7 +1566,7 @@ function addToAggregator(x, y, gain) {
     return;
   }
   f.active = true; f.value = gain; f.chainCount = chain; f.seq = chainSeq; f.final = false;
-  f.x = x; f.y = y; f.drift = 0; f.born = performance.now();
+  f.x = x; f.y = Math.max(y, 120); f.drift = 0; f.born = performance.now(); // UI整理 §1.5：集約フローターも上端の帯を避ける
   f.el.className = 'floater kind-agg';
   f.el.style.left = x + 'px'; f.el.style.top = y + 'px';
   renderFloater(f);
@@ -1803,9 +1832,53 @@ function showBuyResult(u, lvBefore, lvAfter) {
   clearTimeout(buyStripTimer);
   buyStripTimer = setTimeout(() => el.classList.remove('fresh'), 2200); // 強調は2.2秒だけ、文は次の購入まで残す
 }
+/* 木札カード（UI整理 §3.3）：1行目 名前＋Lv、2行目 現在値、3行目 次の効果（前値→後値）、
+   下端に購入ボタン。価格はボタンの中にだけ出す。説明文（desc）は札に出さず購入ストリップで見せる */
+function boardCard(n) {
+  const lv = nodeLv(n.id);
+  const maxed = lv >= n.max;
+  const eff = effectParts(n.id, lv);
+  const card = document.createElement('div');
+  card.className = 'tag';
+  let html =
+    '<div class="tag-head"><span class="tag-name">' + n.name + '</span><span class="tag-lv2">Lv.' + lv + '</span></div>' +
+    '<div class="tag-now">いま ' + eff.label + ' ' + eff.value + '</div>';
+  if (maxed) {
+    html += '<div class="tag-next">最大 Lv です</div>';
+  } else {
+    const next = effectParts(n.id, lv + 1);
+    const cost = nodeCost(n);
+    html += '<div class="tag-next">' + next.label + ' ' + eff.value + ' → ' + next.value + '</div>' +
+      '<button type="button" class="tag-buy"' + (S.yp < cost ? ' disabled' : '') + '>' + fmt(cost) + ' YP で購入</button>';
+  }
+  card.innerHTML = html;
+  const buy = card.querySelector('.tag-buy');
+  if (buy) buy.addEventListener('click', () => {
+    const c = nodeCost(n);
+    if (S.yp < c) return; // 足りない時はボタンが disabled（UI整理 §3.3）。ここは保険
+    const lvBefore = nodeLv(n.id);
+    S.yp -= c; S.board[n.id]++;
+    sfxBuy();
+    showBuyResult(n, lvBefore, S.board[n.id]); // 購入フィードバックは購入ストリップへ（v3.2 §3をボードにも適用）
+    renderBoard(); renderPlacement(); updateUI(); saveGame();
+    syncAutoWorker();
+  });
+  return card;
+}
+/* 解禁まで残り1ステップのロック札だけ、要約札の直前に実名で1枚出す（UI整理 §3.2 の例外） */
+function lockedCard(n) {
+  const div = document.createElement('div');
+  div.className = 'tag locked';
+  div.innerHTML = '<span><span class="tag-name">' + n.name + '</span>' +
+    '<div class="tag-desc">解禁条件：' + nodeUnlockText(n) + '。カニの人事です。</div></span>';
+  return div;
+}
 function renderBoard() {
-  const ypEl = document.getElementById('board-yp');
-  if (ypEl) ypEl.textContent = '屋台ポイント ' + fmtInt(S.yp) + ' YP／祭りランク ' + S.rank + '／営業 ' + S.runCount + '日';
+  // 要約行は「祭りランク／営業日数」の2項目だけ（UI整理 §3.4）。YPは下端固定バーが正（§3.1）
+  const sumEl = document.getElementById('board-summary');
+  if (sumEl) sumEl.textContent = '祭りランク ' + S.rank + ' ／ 営業 ' + S.runCount + '日目';
+  const barYp = document.getElementById('board-bar-yp');
+  if (barYp) barYp.textContent = '屋台ポイント ' + fmtInt(S.yp) + ' YP';
   const box = document.getElementById('board-nodes');
   if (!box) return;
   box.innerHTML = '';
@@ -1814,40 +1887,21 @@ function renderBoard() {
     h.className = 'branch-title';
     h.textContent = branch;
     box.appendChild(h);
-    NODES.filter((n) => n.branch === branch).forEach((n) => {
-      const lv = nodeLv(n.id);
-      if (!nodeUnlocked(n)) {
-        // 未解禁は解禁条件をそのまま書いたヒント行にする（常駐版の追加修正3の作法を維持）
-        const div = document.createElement('div');
-        div.className = 'tag locked';
-        div.innerHTML = '<span><span class="tag-name">まだ見ぬ木札</span>' +
-          '<div class="tag-desc">解禁条件：' + nodeUnlockText(n) + '。カニの人事です。</div></span>';
-        box.appendChild(div);
-        return;
-      }
-      const maxed = lv >= n.max;
-      const cost = maxed ? null : nodeCost(n);
-      const eff = effectParts(n.id, lv);
-      const btn = document.createElement('button');
-      btn.className = 'tag' + (!maxed && S.yp < cost ? ' cant' : '');
-      btn.innerHTML =
-        '<span><span class="tag-name">' + n.name + '</span><span class="tag-lv">Lv.' + lv + '</span>' +
-        '<div class="tag-desc">' + n.desc + '</div>' +
-        '<div class="tag-effect">いま ' + eff.label + ' ' + eff.value + '</div></span>' +
-        '<span class="tag-cost">' + (maxed ? '最大Lv' : fmt(cost) + ' YP') + '</span>';
-      btn.addEventListener('click', () => {
-        if (maxed) { notice('これ以上は大きくなりません。カニの都合です。'); return; }
-        const c = nodeCost(n);
-        if (S.yp < c) { notice('屋台ポイントが足りません。カニは無言でこちらを見ています。'); return; }
-        const lvBefore = nodeLv(n.id);
-        S.yp -= c; S.board[n.id]++;
-        sfxBuy();
-        showBuyResult(n, lvBefore, S.board[n.id]); // 購入フィードバックは購入ストリップへ（v3.2 §3をボードにも適用）
-        renderBoard(); renderPlacement(); updateUI(); saveGame();
-        syncAutoWorker();
-      });
-      box.appendChild(btn);
-    });
+    const nodes = NODES.filter((n) => n.branch === branch);
+    nodes.filter((n) => nodeUnlocked(n)).forEach((n) => box.appendChild(boardCard(n)));
+    // ロック札は枝ごとに要約札1枚へ畳む（UI整理 §3.2）。同文の解禁条件を札ごとに繰り返さない
+    const locked = nodes.filter((n) => !nodeUnlocked(n));
+    if (locked.length) {
+      const near = locked.find((n) => n.unlock && n.unlock.id &&
+        nodeUnlocked(NODE_BY_ID[n.unlock.id]) && nodeLv(n.unlock.id) === n.unlock.lv - 1);
+      if (near) box.appendChild(lockedCard(near)); // 枝ごとに最大1枚
+      const next = locked[0];
+      const sum = document.createElement('div');
+      sum.className = 'tag locked';
+      sum.innerHTML = '<span><span class="tag-name">まだ見ぬ木札 ' + locked.length + '枚</span>' +
+        '<div class="tag-desc">次は『' + next.name + '』（' + nodeUnlockText(next) + '）</div></span>';
+      box.appendChild(sum);
+    }
   });
 }
 /* 配置（§6.5）：配置ノード2種×浜の3地点の3択。変更はラン間だけ・無料・何度でも */
@@ -1888,14 +1942,25 @@ function renderPlacement() {
 
 function updateUI() {
   document.getElementById('ui-dopa').textContent = fmt(S.dopa);
-  document.getElementById('ui-persec').textContent = '毎秒 ' + fmtVal(phase === 'run' ? autoPerSec() * currentMult() : 0); // 自動係はラン内でのみ働く（§8：オフライン収益は廃止）
-  document.getElementById('ui-mult').textContent = '×' + (Math.round(currentMult() * 10) / 10);
-  const bf = document.getElementById('ui-buff');
-  // hud-sub の常駐表示：フィーバー残り秒と金カニバフを「／」で並べ、最大2項目まで（§2）
+  // 状態サブ行（UI整理 §1.1）：フィーバー／金カニバフの残りだけを最大2項目。
+  // 毎秒表示と倍率の常時表示は出さない（§1.3）。どちらも無い時は行自体を消す
   const items = [];
-  if (isFever()) items.push('フィーバー あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒');
-  if (buff && nowSec() < buff.until) items.push('金カニバフ ×' + buff.mult + '（あと ' + Math.ceil(buff.until - nowSec()) + ' 秒）');
-  bf.textContent = items.slice(0, 2).join('／');
+  if (isFever()) items.push('フィーバー あと' + Math.ceil(feverUntil - nowSec()) + '秒');
+  if (buff && nowSec() < buff.until) items.push('バフ あと' + Math.ceil(buff.until - nowSec()) + '秒');
+  const sub = document.getElementById('hud-sub');
+  sub.classList.toggle('hidden', items.length === 0);
+  document.getElementById('ui-buff').textContent = items.slice(0, 2).join('／');
+  // 注文票ピル（UI整理 §1.2）：残り時間と注文進捗はここだけに出す。ラン中だけ表示
+  const pill = document.getElementById('order-pill');
+  if (phase === 'run' && run) {
+    pill.classList.remove('hidden');
+    const remain = Math.max(0, Math.ceil(run.dur - run.t));
+    pill.textContent = runPhaseName() === 'last'
+      ? 'ラストオーダー あと' + remain + '秒'
+      : '注文 あと' + Math.max(0, run.order.target - run.poppedRun) + '匹 ／ あと' + remain + '秒';
+  } else {
+    pill.classList.add('hidden');
+  }
   const pn = document.getElementById('prestige-note');
   if (pn) pn.textContent = 'のれん分けは準備中です（第2期）。転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + (Math.round(prestigeMult() * 10) / 10);
   updateMilestoneBoard(false);
@@ -1975,6 +2040,29 @@ function doPrestige() {
 }
 
 // ================= 入力（タップ→数字を必ず通す） =================
+/* UI整理 §1.6：判定ボックスの画面投影サイズに下限を足す。幅・高さが画面幅の12%
+   （390pxで約47px）未満なら、ボックスだけを広げる（見た目は変えない）。
+   ×1.15の実測ボックス／105pxフォールバックと、この下限のうち一番大きいものを採る形にする */
+function ensureHitboxMin(crab) {
+  const hb = crab.group.userData.hitbox;
+  if (!hb || !camera) return;
+  const pos = crab.group.position;
+  const bs = crab.group.userData.baseScale || 1;
+  const midY = CRAB_DIMS.foot + CRAB_DIMS.h * 0.55; // 判定ボックス中心の高さ（makeCrab の配置と一致）
+  const c0 = worldToScreen(pos, midY);
+  if (!c0) return;
+  const wrap = document.getElementById('stage-wrap');
+  if (!wrap) return;
+  const minPx = wrap.getBoundingClientRect().width * 0.12;
+  const worldW = CRAB_DIMS.w * 1.15 * bs;
+  const worldH = CRAB_DIMS.h * 1.1 * bs;
+  const rx = worldToScreen({ x: pos.x + worldW, y: pos.y, z: pos.z }, midY);
+  const ry = worldToScreen(pos, midY + worldH);
+  let sx = 1, sy = 1;
+  if (rx) { const px = Math.abs(rx.x - c0.x); if (px > 0.5) sx = Math.max(1, minPx / px); }
+  if (ry) { const py = Math.abs(ry.y - c0.y); if (py > 0.5) sy = Math.max(1, minPx / py); }
+  hb.scale.set(sx, sy, sx);
+}
 function crabFromObject(obj) {
   let n = obj;
   while (n) {
@@ -2012,9 +2100,10 @@ function pickCrab(clientX, clientY) {
     const sy = (-v.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - px, sy - py);
     // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する。
-    // 広さはカニの実幅（ワールド単位）から決める（通常0.45→約110px、ボスは実寸に応じて広く）
+    // 広さはカニの実幅（ワールド単位）から決める（通常0.45→約110px、ボスは実寸に応じて広く）。
+    // UI整理 §1.6の下限（画面幅の12%）も候補に入れ、一番大きいものを採る
     const worldW = CRAB_NATIVE_WIDTH * (c.group.userData.baseScale || 0.8);
-    const threshold = Math.max(105, 245 * worldW);
+    const threshold = Math.max(105, 245 * worldW, rect.width * 0.12);
     if (d < threshold && d < bestD) { bestD = d; best = c; }
   });
   return best;
@@ -2223,7 +2312,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-57\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-59\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
@@ -2350,8 +2439,8 @@ async function init() {
 
   // 暖簾シートの開閉と、シート内の切り替え
   const sheet = document.getElementById('sheet');
-  document.getElementById('sheet-open').addEventListener('click', () => openSheet('settle'));
-  document.getElementById('sheet-close').addEventListener('click', () => sheet.classList.add('hidden'));
+  document.getElementById('sheet-open').addEventListener('click', () => openSheet('board')); // 初期選択は屋台ボード（UI整理 §4.2）
+  document.getElementById('sheet-close').addEventListener('click', closeSheet);
   document.querySelectorAll('.sheet-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
   });
@@ -2384,7 +2473,7 @@ async function init() {
     run = null; phase = 'settle'; lastSummary = null; pendingAch = [];
     syncAutoWorker();
     renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); updateUI();
-    openSheet('settle');
+    openSheet('board');
     notice('記録を消しました。カニたちは何事もなかった顔をしています。');
   });
 
@@ -2411,7 +2500,7 @@ async function init() {
     saveGame();
     setTimeout(() => notice('昨日の営業は精算前に終わりました。', 4200), 600);
   }
-  openSheet('settle'); // 起動時は精算タブ（初回は開店ボタン）から
+  openSheet('board'); // 起動時の初期選択は屋台ボード（UI整理 §4.2）。開店はボード下端の固定バーから
   // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
   loadCrabModel().then((ok) => {
     if (ok) { syncAutoWorker(); } // カニは開店と同時に湧き始める（§2.3）。ラン外の浜辺には出さない
