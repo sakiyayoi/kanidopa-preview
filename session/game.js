@@ -1325,12 +1325,15 @@ function closeSheet() {
   document.body.classList.remove('sheet-on');
   refreshTitle();
 }
-/* タイトル（フェーズ1設計 T0）：開店前の浜辺＝シートを閉じていて、ランでも精算でもない時だけ、ロゴと案内文を出す */
+/* タイトル（フェーズ1設計 T0）：開店前の浜辺＝シートを閉じていて、ラン中でない時だけ、ロゴと案内文を出す。
+   SAK-76：phase は 'run' と 'settle' の2値しか取らない（精算・ボード・開店前はすべて 'settle'）。
+   以前の条件は phase!=='settle' まで要求していて、成立する状態が存在せず、ロゴが常時出なかった。
+   精算中はシートが開いている（sheetHidden=false）ので、判定は「シートが閉じている かつ ラン中でない」で足りる */
 function refreshTitle() {
   const block = document.getElementById('title-block');
   if (!block) return;
   const sheetHidden = document.getElementById('sheet').classList.contains('hidden');
-  const show = sheetHidden && phase !== 'run' && phase !== 'settle';
+  const show = sheetHidden && phase !== 'run';
   block.classList.toggle('hidden', !show);
   const note = document.getElementById('title-note');
   if (note) {
@@ -2346,7 +2349,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-75\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-76\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +

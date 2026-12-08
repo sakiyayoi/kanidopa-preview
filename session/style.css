@@ -320,7 +320,11 @@ body.in-run #feed { bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 .tag-buy:active { background-image: url("assets/parts/P04_buy_pressed.png"); }
 /* SAK-75-5：木札の左上の紐ループ（横の約23%まで広がる）が名前・解禁条件などの文字に重ならないよう、テキストだけを右へ逃がす。購入ボタンの幅と位置は従来どおり */
-.tag-head, .tag-now, .tag-next, .tag-desc { padding-left: 21%; }
+.tag-head, .tag-next, .tag-desc { padding-left: 21%; }
+/* SAK-76：結び目の実測（P13_wood_tag.png 668×264）：横 4.5〜21.0%（下端付近の輪郭込みで最大 約22.9%）、縦 1.1〜39.8%。
+   通常札（高さ約177px）では結び目下端が上から約70px＝「いま」行の文字帯（約63〜85px）に入り、右端が文字開始（21%＋20px）の約5px左まで来る。
+   「いま」行だけ、結び目の右端より十分右へ逃がす（390px幅で文字開始 約107px、結び目右端 約82px との間隔 約25px）。他の行と購入ボタンは従来どおり */
+.tag-now { padding-left: 27%; }
 .tag.locked > span { display: block; padding-left: 21%; }
 .tag.locked .tag-desc { padding-left: 0; }
 .tag-buy:disabled { cursor: default; background-image: url("assets/parts/P04_buy_disabled.png"); color: rgba(43, 28, 16, 0.62); }
