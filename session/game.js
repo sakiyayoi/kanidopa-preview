@@ -1190,10 +1190,11 @@ function endRun() {
   if (bossObj) r.bossResult = '逃走'; // 閉店まで倒せなかった（§3.3。ペナルティなし）
   const total = runTotalDopa();
   const achieved = r.poppedRun >= r.order.target;
-  const ypBase = Math.ceil(0.85 * Math.sqrt(total)); // 変換式（§4.1：since-reset）。係数は SAK-55 で 1.0→0.85 に改訂
+  const ypRaw = 0.85 * Math.sqrt(total); // 変換式（§4.1：since-reset）。係数は SAK-55 で 1.0→0.85 に改訂
+  const ypBase = Math.ceil(ypRaw); // 表示用の基本YP（未達時はこれがそのまま獲得YP）
   let ypGain = ypBase, bonus = 0;
   if (achieved) {
-    ypGain = Math.ceil(ypBase * orderBonusMult()); // 注文達成ボーナス ×1.5〜（§2.2・§6.2）
+    ypGain = Math.ceil(ypRaw * orderBonusMult()); // 注文達成ボーナス ×1.5〜（§2.2・§6.2）。切り上げは最後に1回だけ（§4.1、SAK-74）
     bonus = ypGain - ypBase;
     S.rank++; // ランクは注文達成でだけ +1（§2.2）
   }
@@ -2345,7 +2346,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-72\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-74\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
