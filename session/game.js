@@ -1,0 +1,2431 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+/* カニドパ！ 独立版 v3
+   設計正本：DESIGN_SPEC.md。カニは本物の3Dモデル（assets/crab.glb、
+   vinish.dev「Crab」CC BY 4.0、Idle／Walk／Snap のアニメーション付き）を使う。
+   破壊連鎖インクリメンタル。カニが経済を回しています。本当です。 */
+
+// ================= 数値表示 =================
+const UNITS = ['', '万', '億', '兆', '京', '垓', '秭', '穣', '溝', '澗', '正', '載', '極'];
+function fmt(n) {
+  if (!isFinite(n)) return '∞（カニでも数えきれません）';
+  if (n < 0) return '-' + fmt(-n);
+  if (n < 10000) return String(Math.floor(n));
+  const e = Math.floor(Math.log10(n));
+  const tier = Math.floor(e / 4);
+  if (tier < UNITS.length) {
+    const v = n / Math.pow(10, tier * 4);
+    return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + UNITS[tier];
+  }
+  const mant = n / Math.pow(10, e);
+  return mant.toFixed(2) + 'e' + e;
+}
+function fmtInt(n) { return fmt(n); }
+// 効果量の実数表示用：1万未満の小数を潰さない（fmtは整数化してしまうため、§3の実数表示はこちら）
+function fmtVal(n) {
+  if (!isFinite(n)) return fmt(n);
+  if (Math.abs(n) < 10000) {
+    if (Number.isInteger(n)) return String(n);
+    return String(parseFloat(n.toFixed(2)));
+  }
+  return fmt(n);
+}
+
+// 決定的乱数（個体差のシード用）
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ================= 状態 =================
+/* 屋台ボードのノード（SESSION_SPEC §6.2）：移行7種＋新規5種。
+   効果式は移行7種が現行踏襲、新規5種は仕様で定義。価格は §6.3 の Lv 価格式 */
+const NODES = [
+  { id: 'power',   branch: 'ハサミの枝', name: 'ハサミの握力',       base: 5,  max: 10, unlock: null,                  desc: 'タップ1回のドパが増える。カニは毎日握力トレーニングをしています。' },
+  { id: 'crit',    branch: 'ハサミの枝', name: '会心のハサミ',       base: 12, max: 10, unlock: { id: 'power', lv: 1 },  desc: 'たまに会心の一撃。カニなりに狙っています。' },
+  { id: 'boss',    branch: 'ハサミの枝', name: '偉いカニ対策班',     base: 30, max: 10, unlock: { id: 'crit', lv: 1 },   desc: 'ボスカニへの効きが良くなる。班員は全員カニです。' },
+  { id: 'radius',  branch: '群れの枝',   name: '爆発の巻き込み範囲', base: 8,  max: 10, unlock: null,                  desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
+  { id: 'auto',    branch: '群れの枝',   name: '自動カニ砲',         base: 20, max: 10, unlock: { id: 'radius', lv: 1 }, desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
+  { id: 'spring',  branch: '群れの枝',   name: 'カニの湧き水',       base: 15, max: 10, unlock: { id: 'auto', lv: 1 },   desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。', place: true },
+  { id: 'prep',    branch: '群れの枝',   name: '開店前の仕込み',     base: 18, max: 5,  unlock: { id: 'spring', lv: 1 }, desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
+  { id: 'fever',   branch: '祭りの枝',   name: '会議の進行係',       base: 10, max: 10, unlock: null,                  desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
+  { id: 'gold',    branch: '祭りの枝',   name: '金カニ目撃情報',     base: 25, max: 10, unlock: { id: 'fever', lv: 1 },  desc: '金カニが出やすくなる。情報源はカニです。' },
+  { id: 'nest',    branch: '祭りの枝',   name: '金カニの巣',         base: 35, max: 5,  unlock: { id: 'gold', lv: 1 },   desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。', place: true },
+  { id: 'hours',   branch: '祭りの枝',   name: '営業時間の延長',     base: 25, max: 5,  unlock: { id: 'fever', lv: 1 },  desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
+  { id: 'regular', branch: '祭りの枝',   name: '常連の注文',         base: 40, max: 5,  unlock: { rank: 5 },            desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
+];
+const NODE_BY_ID = {};
+NODES.forEach((n) => { NODE_BY_ID[n.id] = n; });
+const BRANCHES = ['ハサミの枝', '群れの枝', '祭りの枝'];
+let S = null;
+function defaultBoard() {
+  return { power: 0, radius: 0, crit: 0, auto: 0, fever: 0, gold: 0, boss: 0, spring: 0, nest: 0, hours: 0, prep: 0, regular: 0 };
+}
+function defaultState() {
+  return {
+    v: 2,
+    yp: 0,            // 屋台ポイント（永続通貨、§4）
+    board: defaultBoard(),
+    place: { spring: 'center', nest: 'center' }, // 配置（§6.5）：'left'|'center'|'right'
+    rank: 1,          // 祭りランク（注文達成でだけ +1、§2.2）
+    runCount: 0,      // 営業日数
+    dopa: 0,          // ラン内ドパ（ラン開始で0。精算を通らない稼ぎは持ち帰れない、§8）
+    totalDopa: 0,
+    popped: 0,
+    stones: 0,
+    ach: {},
+    feverCount: 0,    // フィーバー累計回数（ティッカーの状態ゲート用）
+    lastBossWinAt: 0, // 直近のボス撃破時刻（ティッカーの状態ゲート用）
+    best: null,       // ラン内ドパの自己ベスト {dopa, day}（§5.2）
+    lastRun: null,    // 異常終了の復旧用（§8）：ラン中は {interrupted:true, day}、精算済みは {settled:true,...}
+    lastSeen: Date.now(),
+  };
+}
+function nodeLv(id) { return S.board[id] || 0; }
+function nodeUnlocked(n) {
+  if (!n.unlock) return true;
+  if (n.unlock.rank) return S.rank >= n.unlock.rank;
+  return nodeLv(n.unlock.id) >= n.unlock.lv;
+}
+function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.45, nodeLv(n.id))); } // §6.3：単価(Lv) = ceil(解放価格 × 1.45^(Lv-1))
+function prestigeMult() { return 1 + S.stones * 0.25; }
+function tapPower() { return (1 + nodeLv('power') * 2) * prestigeMult(); }
+function chainRadius() { return 2.1 + nodeLv('radius') * 0.35; }
+function chainRadiusFor(crab) {
+  let r = chainRadius();
+  // 配置（§6.5）：湧き水を左右に置くと、その側に湧いたカニの連鎖半径 +0.3
+  if (crab && nodeLv('spring') >= 1 && S.place.spring !== 'center' && crab.side === S.place.spring) r += 0.3;
+  return r;
+}
+function critChance() { return Math.min(0.05 + nodeLv('crit') * 0.03, 0.5); }
+function critMult() { return 5; }
+function autoPerSec() { return nodeLv('auto') * tapPower() * 0.35; }
+function goldChance() {
+  let c = 0.02 + nodeLv('gold') * 0.008;
+  if (nodeLv('nest') >= 1 && S.place.nest !== 'center') c += 0.004; // 配置（§6.5）：両端は出現率 +0.4%
+  return c;
+}
+function goldLife() {
+  let life = 13;
+  if (nodeLv('nest') >= 1) life += (S.place.nest === 'center' ? 1.5 : 0.75) * nodeLv('nest'); // 配置（§6.5）：中央は素直、両端は半分
+  return life;
+}
+function feverMultBase() { return 3 + nodeLv('fever') * 0.5; }
+function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
+function orderBonusMult() { return 1.5 + 0.1 * nodeLv('regular'); } // 常連の注文（§6.2）
+function orderTarget() { return Math.round(50 * Math.pow(1.30, S.rank - 1)); } // 匹数注文の目標（§2.2）
+
+// ================= 設定（localStorage） =================
+const settings = { volume: 0.32, muted: false, shakeWeak: false };
+try {
+  const raw = localStorage.getItem('kanidopa-settings');
+  if (raw) Object.assign(settings, JSON.parse(raw));
+} catch (e) { /* 設定が読めなくてもカニは歩く */ }
+function saveSettings() {
+  try { localStorage.setItem('kanidopa-settings', JSON.stringify(settings)); } catch (e) {}
+}
+
+// ================= 保存（localStorage同期書き込みを正とする） =================
+/* v2のバグ：IndexedDBのプローブ成功後に実書込みが失敗し、「保存：済み」と
+   「保存：失敗しました」が矛盾して表示され、再読み込みで進捗が消えた。
+   v3の方針：保存は localStorage への同期書き込みを正とする（書いた瞬間に成否が分かり、
+   読み戻し照合まで同期で完結する）。IndexedDBは補助ミラーで、表示の根拠にはしない。
+   保存は変更のたびに即時（タップ報酬・購入・転生）＋定期＋終了時に行う。 */
+const SAVE_KEY = 'kanidopa-session-save-v2'; // セッション版専用キー（常駐版と混ざらない）
+const LEGACY_SAVE_KEYS = ['kanidopa-save-v3', 'kanidopa-save']; // 常駐版キー（移行時の読み取り専用）
+let saveHealthy = null; // 直近の保存結果（true/false）。表示はこれと実書込み結果だけで決める
+function setSaveState(t) {
+  const el = document.getElementById('save-state');
+  if (el) el.textContent = t;
+}
+function saveGame() {
+  if (!S) return false;
+  S.lastSeen = Date.now();
+  let ok = false;
+  try {
+    const payload = JSON.stringify(S);
+    localStorage.setItem(SAVE_KEY, payload);
+    ok = localStorage.getItem(SAVE_KEY) === payload; // 読み戻して一致を確かめる
+  } catch (e) { ok = false; }
+  saveHealthy = ok;
+  if (ok) {
+    setSaveState('保存：済み（' + new Date().toLocaleTimeString('ja-JP') + '）');
+    mirrorToIdb();
+  } else {
+    setSaveState('保存：できません（この環境では開いている間だけ記録されます）');
+  }
+  return ok;
+}
+// 補助ミラー：IndexedDB（失敗しても本保存と表示には影響させない）
+let idbDb = null;
+function mirrorToIdb() {
+  try {
+    if (!window.indexedDB) return;
+    const open = idbDb ? Promise.resolve(idbDb) : new Promise((resolve, reject) => {
+      const req = indexedDB.open('kanidopa-3d-session', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    open.then((db) => {
+      idbDb = db;
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(JSON.parse(JSON.stringify(S)), 'main');
+    }).catch(() => {});
+  } catch (e) { /* 補助なので黙ってよい */ }
+}
+function readIdbSave() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('kanidopa-3d-session', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction('kv', 'readonly');
+          const r = tx.objectStore('kv').get('main');
+          r.onsuccess = () => resolve(r.result || null);
+          r.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      };
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+function migrateLegacySave(data) {
+  // SESSION_SPEC §8 の移行式：ノードLv = 現行 upg のLvそのまま、YP = ceil(sqrt(総ドパ))、
+  // 転生石・実績・累計は現行値そのまま、ランク = 1、営業日数 = 0、自己ベスト = なし
+  const st = defaultState();
+  if (data.upg) ['power', 'radius', 'crit', 'auto', 'fever', 'gold', 'boss'].forEach((k) => { st.board[k] = data.upg[k] || 0; });
+  st.totalDopa = data.totalDopa || 0;
+  st.yp = Math.ceil(Math.sqrt(st.totalDopa));
+  st.popped = data.popped || 0;
+  st.stones = data.stones || 0;
+  st.ach = data.ach || {};
+  st.feverCount = data.feverCount || 0;
+  st.lastBossWinAt = data.lastBossWinAt || 0;
+  return st;
+}
+function adoptState(data) {
+  S = Object.assign(defaultState(), data);
+  S.board = Object.assign(defaultBoard(), data.board || {});
+  S.place = Object.assign({ spring: 'center', nest: 'center' }, data.place || {});
+}
+async function loadGame() {
+  let data = null;
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) data = JSON.parse(raw);
+  } catch (e) { data = null; }
+  if (data && data.v === 2) { adoptState(data); return true; }
+  /* 常駐版セーブからの移行（セッション側の初回起動時のみ）。
+     常駐版のキーは読み取りだけにし、書き換えない */
+  data = null;
+  for (const key of LEGACY_SAVE_KEYS) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) { const parsed = JSON.parse(raw); if (parsed && parsed.v === 1) { data = parsed; break; } }
+    } catch (e) { /* 次のキーを試す */ }
+  }
+  if (data) {
+    S = migrateLegacySave(data);
+    saveGame(); // 移行結果はセッション側キーへだけ書く
+    return true;
+  }
+  data = await readIdbSave(); // 最後に補助ミラー（セッション専用DB）
+  if (data && data.v === 2) { adoptState(data); return true; }
+  S = defaultState();
+  return false;
+}
+function wipeGame() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {} // セッション側キーだけ消す（常駐版は触らない）
+  try {
+    if (window.indexedDB) {
+      const req = indexedDB.open('kanidopa-3d-session', 1);
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').delete('main');
+        } catch (e) {}
+      };
+    }
+  } catch (e) {}
+  setSaveState('保存：未保存');
+}
+
+// ================= 音（Web Audio 生成） =================
+let audioCtx = null;
+function ensureAudio() {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+// v3.2 §0：効果音は同時発音4つまで（上限を超えた音は出さない）
+let activeTones = 0;
+let jingleUntilMs = 0; // ジングル再生中0.5秒はpop音を止める
+function tone(freq, dur, type, gainScale, when) {
+  if (settings.muted || settings.volume <= 0) return;
+  if (activeTones >= 4) return;
+  const ctx = ensureAudio(); if (!ctx) return;
+  activeTones++;
+  // 下の oscillator 生成が例外でも数え直せるよう、終了時の減算は start 後に付ける
+  const t = ctx.currentTime + (when || 0);
+  const o = ctx.createOscillator(); const g = ctx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(freq, t);
+  const vol = settings.volume * 0.5 * (gainScale || 1);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(ctx.destination);
+  o.onended = () => { activeTones = Math.max(0, activeTones - 1); };
+  o.start(t); o.stop(t + dur + 0.02);
+}
+let popParity = false;
+function sfxPop(depth) {
+  if (performance.now() < jingleUntilMs) return; // ジングル中0.5秒は止める（§0）
+  if (depth >= 6) { popParity = !popParity; if (popParity) return; } // 深い連鎖は1回おきに間引く（§0）
+  const f = 280 * Math.pow(2, Math.min(depth, 24) / 12);
+  tone(f, 0.09, 'square', 0.7);
+  tone(f * 1.5, 0.06, 'triangle', 0.5, 0.015);
+}
+function sfxCrit() { tone(880, 0.12, 'square', 0.9); tone(1320, 0.14, 'square', 0.8, 0.05); }
+function sfxGold() { [660, 880, 1100, 1460].forEach((f, i) => tone(f, 0.12, 'triangle', 0.8, i * 0.06)); }
+function sfxFever() { jingleUntilMs = performance.now() + 500; [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.8, i * 0.07)); }
+function sfxBoss() { tone(110, 0.4, 'sawtooth', 1); tone(98, 0.5, 'sawtooth', 1, 0.15); }
+function sfxBuy() { tone(520, 0.07, 'triangle', 0.7); tone(780, 0.09, 'triangle', 0.7, 0.05); }
+
+// ================= Canvasテクスチャ =================
+function canvasTex(w, h, draw, srgb) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(c);
+  if (srgb !== false && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function signTexture(text, bg, fg) {
+  return canvasTex(512, 160, (g) => {
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 160);
+    g.strokeStyle = '#1d3557'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
+    g.fillStyle = fg; g.font = '900 58px sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 84);
+  });
+}
+function woodTexture() {
+  const rand = mulberry32(777);
+  return canvasTex(256, 256, (g) => {
+    g.fillStyle = '#9a6f42'; g.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 52) {
+      g.fillStyle = 'rgba(70,45,20,0.55)'; g.fillRect(0, y, 256, 3);
+      for (let i = 0; i < 26; i++) {
+        g.strokeStyle = 'rgba(120,85,45,' + (0.15 + rand() * 0.25) + ')';
+        g.lineWidth = 1 + rand() * 1.6;
+        g.beginPath();
+        const gy = y + 6 + rand() * 42;
+        g.moveTo(0, gy); g.bezierCurveTo(80, gy + rand() * 6 - 3, 170, gy + rand() * 6 - 3, 256, gy);
+        g.stroke();
+      }
+    }
+  });
+}
+function sandTexture() {
+  const rand = mulberry32(4242);
+  const tex = canvasTex(512, 512, (g) => {
+    g.fillStyle = '#e6cf9e'; g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 9000; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(160,128,78,0.4)' : 'rgba(255,244,214,0.5)';
+      g.fillRect(rand() * 512, rand() * 512, 1.6, 1.6);
+    }
+    // 小石
+    for (let i = 0; i < 26; i++) {
+      const x = rand() * 512, y = rand() * 512, r = 3 + rand() * 6;
+      g.fillStyle = ['#9a917e', '#8a8172', '#aaa08c'][Math.floor(rand() * 3)];
+      g.beginPath(); g.ellipse(x, y, r, r * 0.7, rand() * 3, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+      g.beginPath(); g.ellipse(x - r * 0.3, y - r * 0.3, r * 0.4, r * 0.25, 0, 0, Math.PI * 2); g.fill();
+    }
+    // 貝殻（扇形＋放射線）
+    for (let i = 0; i < 15; i++) {
+      const x = rand() * 512, y = rand() * 512, r = 6 + rand() * 8, rot = rand() * 3.2;
+      g.save(); g.translate(x, y); g.rotate(rot);
+      g.fillStyle = ['#eec9b8', '#e4b7c8', '#f2e3ce'][Math.floor(rand() * 3)];
+      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, Math.PI * 1.08, Math.PI * 1.92); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(150,100,90,0.6)'; g.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const a = Math.PI * (1.15 + k * 0.17);
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); g.stroke();
+      }
+      g.restore();
+    }
+    // カニの足跡（2列の小点）
+    for (let t = 0; t < 5; t++) {
+      let x = rand() * 460, y = rand() * 512;
+      g.fillStyle = 'rgba(150,118,70,0.55)';
+      for (let s = 0; s < 9; s++) {
+        g.beginPath(); g.arc(x + (s % 2 ? 5 : -5), y, 1.8, 0, Math.PI * 2); g.fill();
+        x += 7; y += (rand() - 0.5) * 8;
+      }
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(3, 3);
+  return tex;
+}
+function seaTexture() {
+  const rand = mulberry32(99);
+  const tex = canvasTex(256, 256, (g) => {
+    g.fillStyle = '#3d7ea6'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 60; i++) {
+      g.strokeStyle = 'rgba(220,240,250,' + (0.05 + rand() * 0.13) + ')';
+      g.lineWidth = 1 + rand() * 2;
+      const y = rand() * 256;
+      g.beginPath(); g.moveTo(0, y);
+      for (let x = 0; x <= 256; x += 32) g.lineTo(x, y + Math.sin(x * 0.05 + i) * 3);
+      g.stroke();
+    }
+    for (let i = 0; i < 1500; i++) {
+      g.fillStyle = 'rgba(255,255,255,0.10)';
+      g.fillRect(rand() * 256, rand() * 256, 1.5, 1.5);
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 1);
+  return tex;
+}
+// 海の法線マップ（見た目改訂 §3）：手続き生成の値ノイズ高さ場から作る 256×256。
+// カラーマップと逆向きに相対スクロールさせて「波が動いている」読みを作る
+function seaNormalTexture() {
+  const S = 256, G = 32;
+  const rand = mulberry32(2024);
+  const grid = [];
+  for (let i = 0; i < G * G; i++) grid.push(rand());
+  const height = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const fx = (x / S) * G, fy = (y / S) * G;
+      const x0 = Math.floor(fx) % G, y0 = Math.floor(fy) % G;
+      const x1 = (x0 + 1) % G, y1 = (y0 + 1) % G;
+      const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const v = (grid[y0 * G + x0] * (1 - sx) + grid[y0 * G + x1] * sx) * (1 - sy)
+        + (grid[y1 * G + x0] * (1 - sx) + grid[y1 * G + x1] * sx) * sy;
+      height[y * S + x] = v + 0.25 * Math.sin(x * 0.11) + 0.18 * Math.sin(y * 0.07 + x * 0.03);
+    }
+  }
+  const tex = canvasTex(S, S, (g) => {
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S, xp = (x + 1) % S, ym = (y - 1 + S) % S, yp = (y + 1) % S;
+        const dx = (height[y * S + xp] - height[y * S + xm]) * 2.2;
+        const dy = (height[yp * S + x] - height[ym * S + x]) * 2.2;
+        const inv = 1 / Math.hypot(dx, dy, 1);
+        const i = (y * S + x) * 4;
+        img.data[i] = (-dx * inv * 0.5 + 0.5) * 255;
+        img.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
+        img.data[i + 2] = (inv * 0.5 + 0.5) * 255;
+        img.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }, false);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 1);
+  return tex;
+}
+function foamTexture() {
+  const rand = mulberry32(55);
+  return canvasTex(512, 64, (g) => {
+    g.clearRect(0, 0, 512, 64);
+    for (let i = 0; i < 240; i++) {
+      const x = rand() * 512, y = 10 + rand() * 44, r = 2 + rand() * 7;
+      g.fillStyle = 'rgba(255,255,255,' + (0.25 + rand() * 0.55) + ')';
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+  }, false);
+}
+function awningTexture() {
+  return canvasTex(256, 128, (g) => {
+    for (let x = 0; x < 256; x += 32) {
+      g.fillStyle = (x / 32) % 2 ? '#fff3d6' : '#e6392b';
+      g.fillRect(x, 0, 32, 128);
+    }
+    g.fillStyle = 'rgba(90,40,20,0.18)';
+    for (let i = 0; i < 300; i++) g.fillRect(Math.random() * 256, Math.random() * 128, 2, 2);
+  });
+}
+// 屋台のメニュー板（見た目改訂 §4）：カウンター前面に品目3行を書く
+function menuTexture(lines) {
+  return canvasTex(512, 160, (g) => {
+    g.fillStyle = '#f3e3bc'; g.fillRect(0, 0, 512, 160);
+    g.strokeStyle = '#1d3557'; g.lineWidth = 8; g.strokeRect(4, 4, 504, 152);
+    g.fillStyle = '#1d3557'; g.font = '700 40px sans-serif';
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    lines.forEach((ln, i) => g.fillText(ln, 30, 34 + i * 48));
+  });
+}
+function norenTexture(text) {
+  return canvasTex(128, 160, (g) => {
+    g.fillStyle = '#1d3557'; g.fillRect(0, 0, 128, 160);
+    g.fillStyle = '#fff3d6'; g.font = '900 64px sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 64, 84);
+  });
+}
+function stoneTexture() {
+  const rand = mulberry32(31);
+  return canvasTex(128, 128, (g) => {
+    g.fillStyle = '#98917f'; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(80,76,66,0.4)' : 'rgba(210,204,188,0.35)';
+      g.fillRect(rand() * 128, rand() * 128, 1.6, 1.6);
+    }
+    for (let i = 0; i < 12; i++) {
+      g.fillStyle = 'rgba(90,86,74,0.35)';
+      g.beginPath(); g.ellipse(rand() * 128, rand() * 128, 6 + rand() * 14, 4 + rand() * 8, rand() * 3, 0, Math.PI * 2); g.fill();
+    }
+  });
+}
+function skyTexture() {
+  return canvasTex(16, 512, (g) => {
+    const gr = g.createLinearGradient(0, 0, 0, 512);
+    gr.addColorStop(0, '#6ea8c8');
+    gr.addColorStop(0.45, '#a8cddd');
+    gr.addColorStop(0.78, '#dcead9');
+    gr.addColorStop(1, '#f7e3ba');
+    g.fillStyle = gr; g.fillRect(0, 0, 16, 512);
+  });
+}
+// 雲スプライト（見た目改訂 §3）：放射グラデーションの柔らかい塊。平面2枚重ねで厚みを出す
+function cloudTexture() {
+  return canvasTex(256, 128, (g) => {
+    /* SAK-50-2：単一グラデーションの引き伸ばしをやめ、複数の円を重ねた
+       不規則な輪郭にする。各円はキャンバス端まで届かない（端では必ず alpha 0）。
+       旧実装は正方形テクスチャを 1:0.42 の平面に貼り、縦フェードが圧縮されて
+       輪郭が角のあるパネルに見えていた。 */
+    const blobs = [
+      [128, 68, 52], [84, 76, 42], [172, 76, 44], [108, 56, 36],
+      [150, 58, 34], [64, 82, 26], [196, 84, 26],
+    ];
+    blobs.forEach((b) => {
+      const gr = g.createRadialGradient(b[0], b[1], 2, b[0], b[1], b[2]);
+      gr.addColorStop(0, 'rgba(255,255,255,0.55)');
+      gr.addColorStop(0.6, 'rgba(255,255,255,0.28)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(b[0] - b[2], b[1] - b[2], b[2] * 2, b[2] * 2);
+    });
+  }, false);
+}
+function blobShadowTexture() {
+  return canvasTex(128, 128, (g) => {
+    const gr = g.createRadialGradient(64, 64, 6, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(40,26,16,0.5)');
+    gr.addColorStop(0.7, 'rgba(40,26,16,0.28)');
+    gr.addColorStop(1, 'rgba(40,26,16,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  }, false);
+}
+
+// ================= カニの造形（本物の3Dモデル） =================
+/* カニはコード組み立てを廃止し、実在のglTFモデル（assets/crab.glb）を使う。
+   出典・ライセンス・検証結果は assets/SOURCE.md（vinish.dev「Crab」、CC BY 4.0）。
+   モデルは Idle／Walk／Snap のアニメーションを持ち、脚とハサミが実際に動く。
+   旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は本物のアニメーションと
+   二重に動いて嘘になるため全廃した（DESIGN_SPEC 見た目改訂 §2）。
+   読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
+const CRAB_BASE_WIDTH = 0.45;   // 通常カニの目標の幅（ワールド単位）。屋台幅3.3の約1/7（仕様上限は屋台幅の1/6=0.55。個体差最大1.2倍でも0.54に収まる）
+// 寸法は直書きせず、ロード時に Box3 で実測してここへ入れる（見た目改訂 §7-1）
+let CRAB_NATIVE_WIDTH = 0.5529; // 初期値は取得時の実測（SOURCE.md）。ロード時に再実測して上書きする
+let CRAB_DIMS = { w: 0.5529, h: 0.1484, d: 0.4723, foot: 0 }; // foot = -min.y（足元の持ち上げ量）
+const CRAB_YAW = 0; // モデルは顔が +Z、歩行軸が X（GLB実測のバウンディングと配布元の仕様で確定。SOURCE.md に記録）
+let crabProto = null;
+let crabAnims = [];
+let crabLoadFailed = false;
+function loadCrabModel() {
+  const loader = new GLTFLoader();
+  return new Promise((resolve) => {
+    let attempts = 0;
+    const tryLoad = () => {
+      attempts++;
+      loader.load('assets/crab.glb', (gltf) => {
+        crabProto = gltf.scene;
+        crabAnims = gltf.animations || [];
+        // 実測：バウンディングボックスから幅・高さ・奥行と足元オフセットを求める
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const size = box.getSize(new THREE.Vector3());
+        CRAB_DIMS = { w: size.x, h: size.y, d: size.z, foot: -box.min.y };
+        CRAB_NATIVE_WIDTH = size.x;
+        resolve(true);
+      }, undefined, () => {
+        if (attempts < 3) setTimeout(tryLoad, 1200);
+        else { crabLoadFailed = true; resolve(false); }
+      });
+    };
+    tryLoad();
+  });
+}
+function findClip(name) {
+  return crabAnims.find((a) => (a.name || '').toLowerCase() === name) || null;
+}
+// アニメーション切替：crossFade 0.15秒、同一クリップへの再入はしない（見た目改訂 §2）
+function animSet(group, name, opts) {
+  const A = group.userData.anim;
+  if (!A) return;
+  const act = A.actions[name];
+  if (!act) return;
+  const o = opts || {};
+  if (A.current === name && !o.once) { act.timeScale = o.timeScale || 1; return; }
+  const prev = A.actions[A.current];
+  act.reset();
+  act.enabled = true;
+  act.setLoop(o.once ? THREE.LoopOnce : THREE.LoopRepeat, o.once ? 1 : Infinity);
+  act.clampWhenFinished = !!o.once;
+  act.timeScale = o.timeScale || 1;
+  act.fadeIn(0.15);
+  act.play();
+  if (prev && prev !== act) prev.fadeOut(0.15);
+  A.current = name;
+}
+let crabSeedCounter = Math.floor(Math.random() * 100000);
+function makeCrab(kind) {
+  if (!crabProto) return null;
+  const seed = ++crabSeedCounter * 7919 + (kind === 'boss' ? 131 : kind === 'gold' ? 57 : kind === 'auto' ? 31 : 0);
+  const rand = mulberry32(seed);
+  const isGold = kind === 'gold';
+  const isBoss = kind === 'boss';
+  const isAuto = kind === 'auto';
+  const group = new THREE.Group();
+  const model = crabProto.clone(true);
+  model.rotation.y = CRAB_YAW;
+  // 足元が y=0 に来るよう持ち上げる（実測オフセット。新モデルは原点が足元なので実質0）
+  model.position.y = CRAB_DIMS.foot;
+  /* 個体差の色（見た目改訂 §1）：色乗算は Crab_Red にだけ掛ける。Crab_Cream／Crab_Dark／Eye は
+     全個体で固定する。v3.1の emissive 混ぜは新モデルでは色を光らせて質感を安くするので廃止。
+     パレットは仕様の6種をそのまま使う（自己判断で弱めない）。
+     金カニとボスは専用指定が優先（§7-5・§7-6）。自動係は固定色で「働き手」と分かるようにする。 */
+  const CRAB_TINTS = [0xffffff, 0xffe3b3, 0xf2a65a, 0xd96b4f, 0xb8543f, 0x9c4a5a];
+  const redTint = new THREE.Color(
+    isGold ? 0xffc23d : isBoss ? 0xa03a2c : isAuto ? 0xf2a65a : CRAB_TINTS[Math.floor(rand() * CRAB_TINTS.length)]
+  );
+  model.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      if (o.material.name === 'Crab_Red') {
+        o.material.color.copy(redTint);
+        if (isGold) { o.material.metalness = 0.6; o.material.roughness = 0.35; }
+      } else if (isGold && o.material.name === 'Crab_Cream') {
+        o.material.color.copy(new THREE.Color(0xffc23d));
+      }
+      o.castShadow = true;
+      o.userData.crabRoot = group;
+    }
+  });
+  group.add(model);
+  group.userData.model = model;
+
+  // アニメーション：個体ごとに Mixer を1つ持ち、クリップは名前で引く（§2・§7-4）
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  ['idle', 'walk', 'snap'].forEach((n) => {
+    const clip = findClip(n);
+    if (clip) actions[n] = mixer.clipAction(clip);
+  });
+  group.userData.anim = { mixer, actions, current: '' };
+  // 開始位相の個体差：Walk は 0〜0.7秒、Idle は 0〜3.0秒の範囲でずらす（§1）
+  if (actions.walk) actions.walk.time = rand() * 0.7;
+  if (actions.idle) actions.idle.time = rand() * 3.0;
+  animSet(group, 'idle');
+
+  // 自動係の目印：藍のはちまき（錨色 #1D3557）。色だけでは通常カニと見分けが付かないための実物標識
+  if (isAuto) {
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(CRAB_DIMS.w * 1.04, CRAB_DIMS.h * 0.2, CRAB_DIMS.d * 1.04),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.85 })
+    );
+    band.position.y = CRAB_DIMS.foot + CRAB_DIMS.h * 0.66;
+    band.userData.noHit = true;
+    group.add(band);
+    group.userData.workerBand = band;
+  }
+
+  // 接触影（blob）：実測寸法比で作る（幅＝実測幅×1.22／奥行＝実測奥行×1.3、§7-2）。接地感用で判定からは除外
+  const blob = new THREE.Mesh(
+    new THREE.PlaneGeometry(CRAB_DIMS.w * 1.22, CRAB_DIMS.d * 1.3),
+    new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false })
+  );
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.02;
+  blob.userData.noHit = true; blob.renderOrder = 1;
+  group.add(blob);
+  group.userData.blob = blob;
+
+  // タップ判定ボックス（§7-3）：レイキャストの対象はこの不可視ボックス1つだけにする。
+  // アニメーションで動く21メッシュを直接狙わないので、判定がブレずコストも一定になる
+  const hitbox = new THREE.Mesh(
+    new THREE.BoxGeometry(CRAB_DIMS.w * 1.15, CRAB_DIMS.h * 1.1, CRAB_DIMS.d * 1.15),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
+  );
+  hitbox.position.y = CRAB_DIMS.foot + CRAB_DIMS.h * 0.55;
+  group.add(hitbox);
+  group.userData.hitbox = hitbox;
+
+  if (isBoss) {
+    // ボス看板は実測寸法比で作り直す（幅＝実測幅×0.9、§7-2）。
+    // 中心高さは仕様の実測高さ×1.25を基本に、看板の下端が甲羅へめり込まない位置まで上げる
+    // （新モデルは旧モデルより扁平で、そのままでは看板が甲羅に重なるため。実測に基づく調整）
+    const signW = CRAB_DIMS.w * 0.9;
+    const signH = signW * (160 / 512); // 看板テクスチャ（512×160）の比率
+    const signCenterY = Math.max(
+      CRAB_DIMS.foot + CRAB_DIMS.h * 1.25,
+      CRAB_DIMS.foot + CRAB_DIMS.h + signH / 2 + 0.02
+    );
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(signW, signH),
+      new THREE.MeshBasicMaterial({ map: signTexture('常務取締役カニ', '#fff3d6', '#1d3557'), side: THREE.DoubleSide })
+    );
+    sign.position.set(0, signCenterY, 0); sign.userData.crabRoot = group; sign.userData.noShadow = true;
+    group.add(sign);
+    group.userData.bossSign = sign;
+    const poleH = Math.max(0.02, signCenterY - signH / 2 - CRAB_DIMS.foot);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, poleH, 6),
+      new THREE.MeshStandardMaterial({ color: 0x8a6b42, roughness: 0.9 }));
+    pole.position.set(0, CRAB_DIMS.foot + poleH / 2, -0.03); pole.userData.crabRoot = group;
+    group.add(pole);
+  }
+  // 個体差：スケール0.8〜1.2（色・歩調位相の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
+  const variation = 0.8 + rand() * 0.4;
+  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
+  group.scale.setScalar(baseScale);
+  group.userData.baseScale = baseScale;
+  return group;
+}
+/* 検品用カウンタ（SAK-50再検品）：?debug=1 の時だけループ内で画面に表示する。
+   静止画の目視では判定が割れる項目（Snap発火・向き）を数で裏付けるための計測。 */
+const kdStats = { snaps: 0 };
+const KD_DEBUG = new URLSearchParams(location.search).has('debug');
+let kdDebugEl = null, kdDebugT = 0;
+/* Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない。
+   SAK-50-3：旧実装は animSet の crossFade 経由＋停止入り25%だけで、実機では
+   再生が観察できなかった。再生はフェードに頼らず Snap アクションを直接開始し、
+   発火はメインループの idleSnapT タイマーで頻度を保証する（経路がコードで追える形）。 */
+function crabPlaySnap(crab) {
+  if (crab.snapping) return;
+  const A = crab.group.userData.anim;
+  if (!A || !A.actions.snap) return;
+  crab.snapping = true;
+  kdStats.snaps++; // 検品用カウンタ（?debug=1 で画面表示）
+  const act = A.actions.snap;
+  crab.snapT = act.getClip().duration || 1.6; // 実クリップ長（等倍再生）
+  Object.keys(A.actions).forEach((k) => {
+    if (A.actions[k] !== act) A.actions[k].fadeOut(0.05);
+  });
+  act.stop();
+  act.reset();
+  act.setLoop(THREE.LoopOnce, 1);
+  act.clampWhenFinished = true;
+  act.setEffectiveWeight(1);
+  act.enabled = true;
+  act.play();
+  A.current = 'snap';
+}
+
+// ================= 3D シーン =================
+// 端末負荷の推定：スマホGPU前提に上限を調整する
+const LOW_POWER = (() => {
+  try {
+    const cores = navigator.hardwareConcurrency || 4;
+    const mem = navigator.deviceMemory || 4;
+    const small = Math.min(window.innerWidth || 999, window.innerHeight || 999) < 500;
+    return cores <= 4 || mem <= 3 || (small && cores <= 6);
+  } catch (e) { return false; }
+})();
+const MAX_CRABS = LOW_POWER ? 9 : 13;
+const FIELD_HALF = 4.5; // カニの活動範囲（±）。端で半分切れない内側マージン込み
+const MAX_PARTICLES = LOW_POWER ? 260 : 480;
+let scene, camera, renderer, raycaster, pointerV;
+let crabs = [];
+let particles = [];
+let trauma = 0;
+let hitstopUntil = 0;
+let slowUntil = 0; // v3.2：フィーバー予告のスロー終了時刻（§2）
+let camBase = null;
+let clouds = [];
+let foamStrip = null;
+let seaTex = null;
+let seaNormalTex = null;
+
+const festivalParts = { lanterns: [], roofs: [] }; // フィーバー時に提灯と屋台の幕を切り替える
+function makeStall(x, mainText, norenText, accentColor, menuLines) {
+  const stall = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.8 });
+  // 支柱
+  [-1.25, 1.25].forEach((dx) => {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.9, 8), woodMat);
+    pole.position.set(dx, 1.45, 0); pole.castShadow = true; stall.add(pole);
+  });
+  // カウンター（木の箱）
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.95, 1.1), woodMat);
+  counter.position.set(0, 0.48, 0.25); counter.castShadow = true; counter.receiveShadow = true; stall.add(counter);
+  // 屋根（縞のテント布）
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.14, 1.9),
+    new THREE.MeshStandardMaterial({ map: awningTexture(), roughness: 0.95 }));
+  roof.position.set(0, 2.55, 0); roof.rotation.x = 0.1; roof.castShadow = true; stall.add(roof);
+  // 屋根の前縁の垂れ布（見た目改訂 §4）：屋根が平板1枚に見えないようにする
+  const drape = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.28, 0.05),
+    new THREE.MeshStandardMaterial({ map: awningTexture(), roughness: 0.95 }));
+  drape.position.set(0, 2.36, 0.95); stall.add(drape);
+  // メニュー板（§4）：カウンター前面に品目を書いた板を足す
+  const menu = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.5),
+    new THREE.MeshBasicMaterial({ map: menuTexture(menuLines || []) }));
+  menu.position.set(0, 0.48, 0.81); stall.add(menu);
+  // メイン看板（屋根の前面）
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.84),
+    new THREE.MeshBasicMaterial({ map: signTexture(mainText, '#fff3d6', '#1d3557') }));
+  sign.position.set(0, 2.02, 0.86); stall.add(sign);
+  // のれん（2枚に割って垂らす）
+  [-0.42, 0.42].forEach((dx) => {
+    const noren = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.72),
+      new THREE.MeshStandardMaterial({ map: norenTexture(norenText), side: THREE.DoubleSide, roughness: 0.95 }));
+    noren.position.set(dx, 1.6, 0.83); stall.add(noren);
+  });
+  // カウンターの上の商品（缶と箱と小皿）
+  const goods = [
+    { geo: new THREE.CylinderGeometry(0.09, 0.09, 0.24, 10), color: 0xc23b2e, x: -0.9, z: 0.3 },
+    { geo: new THREE.CylinderGeometry(0.09, 0.09, 0.24, 10), color: 0x2a7f62, x: -0.62, z: 0.42 },
+    { geo: new THREE.BoxGeometry(0.34, 0.2, 0.26), color: 0xf2a007, x: 0.55, z: 0.3 },
+    { geo: new THREE.BoxGeometry(0.28, 0.34, 0.24), color: 0xfff3d6, x: 0.92, z: 0.38 },
+    { geo: new THREE.CylinderGeometry(0.16, 0.1, 0.08, 12), color: 0xe8e2d2, x: 0.05, z: 0.45 },
+  ];
+  goods.forEach((gd) => {
+    const m = new THREE.Mesh(gd.geo, new THREE.MeshStandardMaterial({ color: gd.color, roughness: 0.6 }));
+    m.position.set(gd.x, 1.06, gd.z); m.castShadow = true; stall.add(m);
+  });
+  // 商品の追加4点（見た目改訂 §4：5点→9点）。色は錨パレット（赤・金・クリーム・緑・藍）の中から選ぶ
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.6, side: THREE.DoubleSide });
+  const soupMat = new THREE.MeshStandardMaterial({ color: 0xf2a007, roughness: 0.35 });
+  [[-0.35, 0.35], [0.28, 0.52]].forEach((p) => { // 椀×2（半球＋汁の面）
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), creamMat);
+    bowl.position.set(p[0], 1.09, p[1]); bowl.castShadow = true; stall.add(bowl);
+    const soup = new THREE.Mesh(new THREE.CircleGeometry(0.105, 14), soupMat);
+    soup.rotation.x = -Math.PI / 2; soup.position.set(p[0], 1.105, p[1]); stall.add(soup);
+  });
+  [[-0.12, 0.55], [0.68, 0.5]].forEach((p, si) => { // 串×2（細い棒＋小球3つ）
+    const skewer = new THREE.Group();
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 6),
+      new THREE.MeshStandardMaterial({ color: 0x9a6f42, roughness: 0.9 }));
+    skewer.add(stick);
+    for (let k = 0; k < 3; k++) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8),
+        new THREE.MeshStandardMaterial({ color: si ? 0x2a7f62 : 0xc23b2e, roughness: 0.55 }));
+      ball.position.y = -0.08 + k * 0.09; ball.castShadow = true; skewer.add(ball);
+    }
+    skewer.position.set(p[0], 1.12, p[1]); skewer.rotation.z = 0.45; skewer.rotation.x = -0.25;
+    stall.add(skewer);
+  });
+  { // 瓶×1（胴＋首）
+    const bottle = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.22, 12),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.4 }));
+    body.position.y = 0.11; body.castShadow = true; bottle.add(body);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.09, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1d3557, roughness: 0.4 }));
+    neck.position.y = 0.26; bottle.add(neck);
+    bottle.position.set(-1.15, 0.98, 0.45);
+    stall.add(bottle);
+  }
+  // カウンター脇の小物（§4）：木箱×2（積んで少し回す）とバケツ×1
+  [[-1.95, 0.25, 0.35, 0.2], [-1.9, 0.75, 0.3, 0.55]].forEach((p) => {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), woodMat);
+    crate.position.set(p[0], p[1], p[2]); crate.rotation.y = p[3];
+    crate.castShadow = true; crate.receiveShadow = true; stall.add(crate);
+  });
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.32, 12),
+    new THREE.MeshStandardMaterial({ color: 0x5a6b7a, roughness: 0.7 }));
+  bucket.position.set(1.95, 0.16, 0.55); bucket.castShadow = true; stall.add(bucket);
+  // 屋台の下にも blob 影（§6-4：実シャドウが切れる低負荷モードでも物が浮かないように）
+  const stallBlob = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 3.0),
+    new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }));
+  stallBlob.rotation.x = -Math.PI / 2; stallBlob.position.set(0, 0.012, 0.2); stallBlob.renderOrder = 1;
+  stall.add(stallBlob);
+  // 提灯
+  const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xffe9b8, emissive: 0xffb85c, emissiveIntensity: 0.35, roughness: 0.7 }));
+  lantern.scale.set(1, 0.85, 1); lantern.position.set(1.45, 2.2, 0.6); stall.add(lantern);
+  festivalParts.lanterns.push(lantern.material); festivalParts.roofs.push(roof.material);
+  const lstring = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.3, 6), woodMat);
+  lstring.position.set(1.45, 2.42, 0.6); stall.add(lstring);
+  // 側面の小看板
+  const side = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.08), accentMat);
+  side.position.set(-1.5, 1.2, 0.4); side.rotation.y = 0.4; stall.add(side);
+  stall.position.set(x, 0, -4.2);
+  return stall;
+}
+// 立て看板：次の山（ボス／フィーバー／累計）を浜辺の中に置く
+let boardTex = null, boardCanvas = null, boardLastText = '';
+let boardGroup = null;
+const BOARD_BASE_YAW = 0.25; // 見た目改訂 §5：基準yawを立て、カメラ方位へ±0.3radまで緩く追随させる
+function buildMilestoneBoard() {
+  boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 1024; boardCanvas.height = 600;
+  boardTex = new THREE.CanvasTexture(boardCanvas);
+  if (THREE.SRGBColorSpace) boardTex.colorSpace = THREE.SRGBColorSpace;
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 });
+  // SAK-50-5：柱は文字面（z=0.045）より後ろ・外側へ。旧配置は柱前面（z=+0.06）が
+  // 文字面より手前に出て、行頭の文字を物理的に隠していた
+  [-1.18, 1.18].forEach((dx) => {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.7, 8), woodMat);
+    pole.position.set(dx, 0.85, -0.10); pole.castShadow = true; g.add(pole);
+  });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.45, 0.07),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.9 }));
+  board.position.y = 1.55; board.castShadow = true; g.add(board);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.36, 1.32),
+    new THREE.MeshBasicMaterial({ map: boardTex }));
+  face.position.set(0, 1.55, 0.045); g.add(face);
+  g.position.set(-4.1, 0, 2.7); // §5：位置と大きさ（全体1.1倍）
+  g.scale.setScalar(1.1);
+  g.rotation.y = BOARD_BASE_YAW;
+  boardGroup = g;
+  scene.add(g);
+  updateMilestoneBoard(true);
+}
+function updateMilestoneBoard(force) {
+  if (!boardCanvas || !S) return;
+  // セッション版の立て看板は「本日の注文票」（SESSION_SPEC §1・§2.1）。営業日数と注文と残り秒を常時出す
+  const title = '― 本日の注文票 ―';
+  let l1, l2, l3;
+  if (phase === 'run' && run) {
+    l1 = '営業 ' + run.day + '日目／注文：カニ ' + fmtInt(run.order.target) + '匹分';
+    if (runPhaseName() === 'last') l2 = 'ラストオーダー（あと ' + Math.max(0, Math.ceil(run.dur - run.t)) + '秒）';
+    else l2 = '実績 ' + run.poppedRun + '匹／あと ' + Math.max(0, Math.ceil(run.dur - run.t)) + '秒';
+    l3 = isFever() ? 'フィーバー会議 開催中 あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒' : '累計のカニ処理数 ' + fmtInt(S.popped) + ' 匹';
+  } else {
+    l1 = '営業 ' + (S.runCount + 1) + '日目の準備中';
+    l2 = '屋台ポイント ' + fmtInt(S.yp) + ' YP／ランク ' + S.rank;
+    l3 = '累計のカニ処理数 ' + fmtInt(S.popped) + ' 匹';
+  }
+  const key = title + '|' + l1 + '|' + l2 + '|' + l3;
+  if (!force && key === boardLastText) return;
+  boardLastText = key;
+  const c = boardCanvas.getContext('2d');
+  c.fillStyle = '#f3e3bc'; c.fillRect(0, 0, 1024, 600);
+  c.strokeStyle = '#1d3557'; c.lineWidth = 14; c.strokeRect(10, 10, 1004, 580);
+  c.fillStyle = '#1d3557'; c.textAlign = 'center';
+  const fit = (text, base, weight) => {
+    let s = base;
+    c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif';
+    while (c.measureText(text).width > 860 && s > 48) { s -= 6; c.font = weight + ' ' + s + 'px "Zen Kaku Gothic New", sans-serif'; } // SAK-50-5：左右マージン各82pxを確保し、柱（x=±1.18）に文字が届かないようにする
+  };
+  fit(title, 92, '900'); c.fillText(title, 512, 130);
+  fit(l1, 96, '900'); c.fillText(l1, 512, 272);
+  fit(l2, 96, '900'); c.fillText(l2, 512, 406);
+  fit(l3, 76, '700'); c.fillText(l3, 512, 530);
+  boardTex.needsUpdate = true;
+}
+function buildScene() {
+  const canvas = document.getElementById('game-canvas');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // 上限2（発熱・電池対策）
+  // 影：モバイルでは軽量（小さいマップ）。低負荷端末ではblob影のみ
+  renderer.shadowMap.enabled = !LOW_POWER;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  scene = new THREE.Scene();
+  scene.background = skyTexture();
+  scene.fog = new THREE.Fog(0xdcead9, 36, 85);
+  camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
+  camera.position.set(0, 5.6, 10.8);
+  camera.lookAt(0, 0.3, -0.5);
+  camBase = camera.position.clone();
+
+  const sun = new THREE.DirectionalLight(0xfff2d8, 1.2);
+  sun.position.set(6, 11, 6);
+  if (!LOW_POWER) {
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -15; sun.shadow.camera.right = 15;
+    sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
+    sun.shadow.camera.far = 40;
+    sun.shadow.bias = -0.002;
+  }
+  scene.add(sun);
+  // 照明（見た目改訂 §6）：フィルは HemisphereLight に替え、全要素に同じ柔らかい回り込みを持たせる
+  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0xe8d9b0, 0.55));
+
+  // 雲（見た目改訂 §3）：放射グラデーションのスプライトを2枚重ねて厚みを出す。球の塊は廃止
+  const cloudTex = cloudTexture();
+  // [x, y, z, 幅, 不透明度]
+  /* SAK-50再々検品：雲が見えなかった真因は配置の高さ。カメラは浜辺へ
+     約31°見下ろすため、画面内の「空の帯」は地平線の少し上だけになる。
+     横長画面では y 6〜8／z −14 の雲は画角の上端の外、縦画面でも上端寄り。
+     雲は地平線の少し上（y 2.4〜3.7／z −13.5〜−18）に置く。遠景の雲として
+     自然で、縦・横どちらの画角でも空の帯に入る。 */
+  [[-9, 2.1, -15, 6.5, 0.9], [-3, 2.7, -17, 7.5, 0.75], [3.5, 1.7, -14, 5.5, 0.95],
+   [8.5, 2.5, -18, 7.0, 0.7], [-6, 3.0, -16, 5.0, 0.8], [11, 2.0, -13.5, 6.0, 0.85]].forEach((cd) => {
+    const cloud = new THREE.Group();
+    [[0, 0, 1, 1], [0.3, -0.05, 0.6, 0.7]].forEach((p) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(cd[3] * p[2], cd[3] * 0.5 * p[2]),
+        /* SAK-50再々検品：?debug=1 の時は雲をマゼンタに染める。雲が描画されて
+           いるのに白くて見えないのか、そもそも画角・遮蔽で映っていないのかを
+           一発で切り分けるための検品措置（通常表示には影響しない）。 */
+        new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: cd[4] * p[3], depthWrite: false, color: KD_DEBUG ? 0xff00ff : 0xffffff })
+      );
+      m.position.set(p[0] * cd[3], p[1], 0);
+      cloud.add(m);
+    });
+    cloud.position.set(cd[0], cd[1], cd[2]);
+    cloud.rotation.z = Math.sin(cd[0] * 3.7) * 0.05; // SAK-50-2：パネル的な整列感を崩す微小な傾き
+    cloud.userData.speed = 0.08 + Math.random() * 0.1;
+    scene.add(cloud); clouds.push(cloud);
+  });
+
+  // 浜辺（砂テクスチャ：砂粒・貝殻・小石・足跡）
+  const sand = new THREE.Mesh(
+    new THREE.PlaneGeometry(64, 44),
+    new THREE.MeshStandardMaterial({ map: sandTexture(), roughness: 1 })
+  );
+  sand.rotation.x = -Math.PI / 2; sand.position.z = 1;
+  sand.receiveShadow = true;
+  scene.add(sand);
+  // 海（波の筋テクスチャ＋泡の帯を往復させる。見た目改訂 §3で法線マップを追加）
+  seaTex = seaTexture();
+  seaNormalTex = seaNormalTexture();
+  const sea = new THREE.Mesh(
+    new THREE.PlaneGeometry(64, 10),
+    new THREE.MeshStandardMaterial({
+      map: seaTex, normalMap: seaNormalTex,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.32, metalness: 0.08,
+    })
+  );
+  sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.03, -8); scene.add(sea);
+  foamStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(64, 1.1),
+    new THREE.MeshBasicMaterial({ map: foamTexture(), transparent: true, depthWrite: false, opacity: 0.85 })
+  );
+  foamStrip.rotation.x = -Math.PI / 2; foamStrip.position.set(0, 0.05, -4.1);
+  scene.add(foamStrip);
+
+  // 屋台（具体物つき）＋案内板
+  scene.add(makeStall(-5.0, 'カニ汁 300円', 'カ', 0xe6392b, ['カニ汁 300円', 'カニの爪 200円', '会議場はこちら']));
+  scene.add(makeStall(5.0, '甲羅磨き 500円', '磨', 0x2a7f62, ['甲羅磨き 500円', '爪とぎ 300円', '会議場はこちら']));
+  buildMilestoneBoard();
+
+  /* 岩（見た目改訂 §6）：新カニの「滑らかな面＋薄いテクスチャ」に寄せる。
+     Icosahedron(detail 1) を頂点統合してから、位置ハッシュで同じ頂点に同じ量の
+     ジッター（±12%）を掛け、computeVertexNormals で滑らかにする。石テクスチャは外し、
+     単色 0x8d8577＋頂点カラーで ±6% のばらつきにする。flatShading は全廃。 */
+  const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 1 });
+  [[-3.4, 3.0, 0.42], [4.6, 3.6, 0.3], [5.2, 1.0, 0.55], [-5.4, 1.8, 0.36], [2.2, -2.6, 0.26]].forEach((p, ri) => {
+    /* SAK-50-1：normal／uv を落としてから統合し、インデックス付きにしてから
+       法線を計算する。頂点カラーも位置ハッシュで決める（同じ位置＝同じ色）。
+       旧実装は normal/uv 付きで mergeVertices していたため統合が効かず、
+       computeVertexNormals が面法線を返してファセットが残っていた。 */
+    const rawGeo = new THREE.IcosahedronGeometry(p[2], 3); // SAK-50再検品：detail 1では輪郭が角張ってファセットに見えたため細分化を上げる
+    rawGeo.deleteAttribute('normal');
+    rawGeo.deleteAttribute('uv');
+    let geo = mergeVertices(rawGeo, 1e-4);
+    const pos = geo.attributes.position;
+    /* SAK-50再々検品：頂点ごとの白ノイズ変位は detail を上げると表面が
+       ザラついて余計にファセットに見えた。変位は方向ベクトルに対する
+       低周波の滑らかな関数（正弦波の合成、岩ごとに位相違い）にして、
+       大きなうねりだけを作る。これで輪郭も陰影も滑らかになる。 */
+    const nrand = mulberry32(9000 + ri * 131);
+    const ph = [nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28, nrand() * 6.28];
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const d = v.clone().normalize();
+      const n = Math.sin(d.x * 3.1 + ph[0]) * Math.sin(d.y * 2.7 + ph[1]) * 0.55
+        + Math.sin(d.y * 4.3 + ph[2]) * Math.sin(d.z * 3.7 + ph[3]) * 0.3
+        + Math.sin(d.z * 5.1 + ph[4]) * Math.sin(d.x * 4.9 + ph[5]) * 0.15;
+      const s = 1 + n * 0.16; // 半径方向へ ±最大16%の滑らかなうねり
+      pos.setXYZ(i, v.x * s, v.y * s * 0.82, v.z * s); // 縦は少し潰して岩らしく
+    }
+    geo.computeVertexNormals();
+    const colors = new Float32Array(pos.count * 3);
+    const crand = mulberry32(7000 + ri * 57);
+    const colorByPos = new Map();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const key = v.x.toFixed(4) + ',' + v.y.toFixed(4) + ',' + v.z.toFixed(4);
+      if (!colorByPos.has(key)) colorByPos.set(key, 0.94 + crand() * 0.12);
+      const f = colorByPos.get(key);
+      colors[i * 3] = f; colors[i * 3 + 1] = f; colors[i * 3 + 2] = f;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const rock = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8d8577, roughness: 1.0, vertexColors: true }));
+    rock.position.set(p[0], p[2] * 0.45, p[1]);
+    rock.rotation.set(p[0] * 1.3, p[1], p[2] * 2);
+    rock.castShadow = true; rock.receiveShadow = true;
+    scene.add(rock);
+    // 岩の下にも blob 影（§6-4）
+    const rockBlob = new THREE.Mesh(new THREE.PlaneGeometry(p[2] * 2.4, p[2] * 2.4),
+      new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }));
+    rockBlob.rotation.x = -Math.PI / 2; rockBlob.position.set(p[0], 0.015, p[1]); rockBlob.renderOrder = 1;
+    scene.add(rockBlob);
+  });
+  // 散らばる貝と小石（小物）
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0xeec9b8, roughness: 0.7 });
+  [[-1.8, 2.2], [3.1, 1.4], [-4.8, -1.2], [5.6, 4.4], [0.8, 5.2], [-2.6, -2.2]].forEach((p, i) => {
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.09 + (i % 3) * 0.02, 10, 6), i % 2 ? stoneMat : shellMat);
+    sh.scale.set(1, 0.4, 0.8); sh.position.set(p[0], 0.03, p[1]);
+    scene.add(sh);
+  });
+
+  raycaster = new THREE.Raycaster();
+  pointerV = new THREE.Vector2();
+  resize();
+  window.addEventListener('resize', resize);
+}
+function resize() {
+  const wrap = document.getElementById('stage-wrap');
+  if (!wrap || !renderer) return;
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  if (w === 0 || h === 0) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  // 縦画面でも浜辺の横幅が見えるよう、カメラ距離で調整する（ステージ全域が見えること）
+  const targetW = 11.5;
+  let dist = targetW / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+  dist = Math.max(11, Math.min(30, dist));
+  camera.position.set(0, dist * 0.55, dist * 0.83);
+  camBase = camera.position.clone();
+  camera.updateProjectionMatrix();
+}
+
+// ================= ゲーム進行 =================
+let chain = 0;
+let chainTimer = 0;
+let feverUntil = 0;
+let buff = null;
+let spawnTimer = 0;
+let bossObj = null;
+
+function nowSec() { return performance.now() / 1000; }
+/* ================= セッション型の骨格（SESSION_SPEC §1・§2・§5・§6） =================
+   1ラン＝屋台の1営業日。ラン中は phase='run'、精算・ボードの間は phase='settle'。
+   転生（のれん分け）は第2期。ここでは実装しない（§6.4・§9） */
+const KD_FAST = new URLSearchParams(location.search).has('fast'); // ?fast=1：ラン時間を1/4にして検品を速く回す（通常プレイには影響しない）
+let phase = 'settle';
+let run = null;         // ラン中の状態（§2.3：毎ラン初期化される）
+let lastSummary = null; // 直近の精算内容（シートを開き直した時に見返すため）
+let pendingAch = [];    // 精算画面に集約する実績承認（§5.4）
+let sheetTab = 'settle';
+function runDuration() { return (40 + 2 * nodeLv('hours')) * (KD_FAST ? 0.25 : 1); } // §2.1：基本40秒＋営業時間の延長
+function runTNorm() { return run ? (run.t / run.dur) * 40 : 0; } // 40秒基準に正規化したラン内時刻（フェーズ判定はこちらで）
+function runPhaseName() {
+  if (!run) return 'last';
+  const tn = runTNorm();
+  if (tn < 3) return 'open';    // 開店
+  if (tn < 20) return 'first';  // 営業・前半
+  if (tn < 35) return 'second'; // 営業・後半
+  return 'last';                // ラストオーダー
+}
+function spawnInterval() {
+  const tn = runTNorm();
+  let base;
+  if (tn < 3) base = 0.9;
+  else if (tn < 20) base = 0.9 - 0.25 * ((tn - 3) / 17);       // 0.9→0.65（緩）
+  else base = 0.65 - 0.20 * Math.min(1, (tn - 20) / 15);      // 0.65→0.45（急）
+  let m = 1;
+  const sl = nodeLv('spring');
+  if (sl > 0) m *= (S.place.spring === 'center' ? (1 - 0.05 * sl) : (1 - 0.025 * sl)); // 湧き水＋配置（§3.1・§6.5）
+  if (run && run.t < 5 && nodeLv('prep') > 0) m *= (1 - 0.1 * nodeLv('prep'));          // 開店前の仕込み（§3.1）
+  return base * m;
+}
+function freshRunState() {
+  return {
+    t: 0, dur: runDuration(), day: 0, rankAtStart: S.rank,
+    order: { type: 'count', target: 0 }, // 第1期は匹数注文のみ（§9。既知の弱点として仕様に明記済み）
+    poppedRun: 0, maxChain: 0,
+    src: { tap: 0, crit: 0, chain: 0, fever: 0, auto: 0, gold: 0, boss: 0 },
+    srcCount: { tapPopped: 0, critHits: 0, chainPopped: 0, feverRuns: 0, autoSec: 0, goldSeen: 0 },
+    bossSpawned: false, bossResult: null,
+  };
+}
+function runTotalDopa() { return S ? S.dopa + (run ? run.src.boss : 0) : 0; } // ボス報酬は精算計上なので S.dopa の外にある
+function startRun() {
+  run = freshRunState();
+  S.runCount++;
+  run.day = S.runCount;
+  run.order.target = orderTarget();
+  // ラン開始時の初期化（§2.3）
+  S.dopa = 0;
+  chain = 0; chainTimer = 0; feverUntil = 0; buff = null;
+  crabs.slice().forEach(removeCrab);
+  bossObj = null;
+  phase = 'run';
+  S.lastRun = { interrupted: true, day: run.day }; // 異常終了の検出用（§8）。精算で settled に変わる
+  document.getElementById('sheet').classList.add('hidden');
+  document.getElementById('sheet-open').classList.add('hidden');
+  spawnTimer = 0.3;
+  for (let i = 0; i < 4; i++) spawnCrab('normal');
+  syncAutoWorker();
+  notice('営業 ' + run.day + '日目、開店です。本日の注文：カニ ' + fmtInt(run.order.target) + '匹分。', 3600);
+  updateMilestoneBoard(true);
+  updateUI(); saveGame();
+}
+const SRC_DEFS = [
+  { id: 'tap',   name: 'タップ',     count: (r) => '処理 ' + r.srcCount.tapPopped + '匹' },
+  { id: 'crit',  name: '会心',       count: (r) => '会心 ' + r.srcCount.critHits + '回' },
+  { id: 'chain', name: '連鎖',       count: (r) => '連鎖 ' + r.srcCount.chainPopped + '匹（最大' + r.maxChain + '連鎖）' },
+  { id: 'fever', name: 'フィーバー', count: (r) => '開会 ' + r.srcCount.feverRuns + '回' },
+  { id: 'auto',  name: '自動係',     count: (r) => '稼働 ' + Math.floor(r.srcCount.autoSec) + '秒' },
+  { id: 'gold',  name: '金カニ',     count: (r) => '出現 ' + r.srcCount.goldSeen + '回' },
+  { id: 'boss',  name: 'ボス撃破',   count: (r) => r.bossResult || '来店なし' },
+];
+function endRun() {
+  if (!run) return;
+  const r = run;
+  if (bossObj) r.bossResult = '逃走'; // 閉店まで倒せなかった（§3.3。ペナルティなし）
+  const total = runTotalDopa();
+  const achieved = r.poppedRun >= r.order.target;
+  const ypBase = Math.ceil(Math.sqrt(total)); // 変換式（§4.1：since-reset）
+  let ypGain = ypBase, bonus = 0;
+  if (achieved) {
+    ypGain = Math.ceil(ypBase * orderBonusMult()); // 注文達成ボーナス ×1.5〜（§2.2・§6.2）
+    bonus = ypGain - ypBase;
+    S.rank++; // ランクは注文達成でだけ +1（§2.2）
+  }
+  S.yp += ypGain;
+  let newBest = false, nearMiss = 0;
+  if (!S.best || total > S.best.dopa) { S.best = { dopa: total, day: r.day }; newBest = true; }
+  else if (total >= S.best.dopa * 0.9) nearMiss = Math.ceil(S.best.dopa - total); // §5.2：90%以上だけ「あと少し」を出す
+  checkAchievements(); // ラン内イベント分の承認を精算に集約する（§5.4）
+  lastSummary = {
+    day: r.day, total, achieved, target: r.order.target, poppedRun: r.poppedRun,
+    ypBase, ypGain, bonus, newBest, nearMiss,
+    best: S.best ? { dopa: S.best.dopa, day: S.best.day } : null,
+    rows: SRC_DEFS.map((d) => ({ id: d.id, name: d.name, dopa: r.src[d.id], count: d.count(r) }))
+      .filter((row) => row.dopa > 0 || (row.id === 'boss' && r.rankAtStart >= 3)), // ゼロ行は出さない。ボス行だけランク3以上で常時（§5.1）
+    ach: pendingAch.slice(),
+    goldSeen: r.srcCount.goldSeen,
+  };
+  pendingAch = [];
+  S.lastRun = { settled: true, day: r.day, total };
+  // 閉店：ラン内の状態を全部落とす（フィーバー・バフ・ボスはランを跨がない、§3.2・§3.4）
+  crabs.slice().forEach(removeCrab);
+  bossObj = null; buff = null; feverUntil = 0; chain = 0;
+  S.dopa = 0;
+  run = null;
+  phase = 'settle';
+  syncAutoWorker();
+  saveGame();
+  renderSettlement(); renderBoard(); renderPlacement(); updateUI();
+  openSheet('settle');
+  updateMilestoneBoard(true);
+}
+function renderSettlement() {
+  const box = document.getElementById('settlement');
+  if (!box) return;
+  if (!lastSummary) {
+    box.innerHTML = '<div class="settle-empty">まだ営業していません。屋台ボードで仕込みをして、開店しましょう。</div>' +
+      '<button type="button" class="tag-btn" id="btn-start-run">開店する（営業 ' + (S.runCount + 1) + '日目）</button>';
+    document.getElementById('btn-start-run').addEventListener('click', startRun);
+    return;
+  }
+  const sm = lastSummary;
+  const total = sm.total;
+  // 総評の一文（§5.1）：最大の発生源を名指しする。フィーバー行は重ね数えなので主役判定からは外す
+  let top = null;
+  sm.rows.forEach((row) => { if (row.id !== 'fever' && row.dopa > 0 && (!top || row.dopa > top.dopa)) top = row; });
+  const verdict = top
+    ? '今日の主役は' + top.name + 'でした（全体の' + Math.round(top.dopa / total * 100) + '%）。'
+    : '今日は静かな浜辺でした。カニは様子を見ています。';
+  let html = '';
+  // 注文の結果は内訳の最上部（§5.3）
+  html += '<div class="settle-order">本日の注文：カニ ' + fmtInt(sm.target) + '匹分 → 実績 ' + fmtInt(sm.poppedRun) + '匹 ／ ' +
+    (sm.achieved ? '<span class="settle-stamp">注文達成</span>' : '未達') + '</div>';
+  if (!sm.achieved) html += '<div class="settle-note">あと' + (sm.target - sm.poppedRun) + '匹で注文達成でした。カニは帰りました。</div>';
+  html += '<div class="settle-verdict">' + verdict + '</div>';
+  // 発生源7行：金額の降順、比率バー付き（§5.1）
+  sm.rows.slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
+    const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
+    html += '<div class="settle-row"><span class="settle-name">' + row.name + '</span>' +
+      '<span class="settle-count">' + row.count + '</span>' +
+      '<span class="settle-dopa">' + fmtVal(Math.floor(row.dopa)) + 'ドパ</span>' +
+      '<span class="settle-pct">' + pct + '%</span></div>' +
+      '<div class="settle-bar"><span style="width:' + Math.max(0, Math.min(100, total > 0 ? row.dopa / total * 100 : 0)) + '%"></span></div>';
+  });
+  if (sm.goldSeen > 0) html += '<div class="settle-note">金カニバフの残りは持ち越せません。カニの都合です。</div>'; // §3.4の注記
+  // 変換の見せ方（§5.1・反証4）：合計を大きく先に → 矢印 → YPは「+○○」の獲得として
+  html += '<div class="settle-total-label">本日のドパ合計</div>';
+  html += '<div class="settle-total">' + fmtVal(Math.floor(total)) + 'ドパ</div>';
+  html += '<div class="settle-arrow">↓ 変換</div>';
+  html += '<div class="settle-yp">屋台ポイント +' + fmtInt(sm.ypGain) + '</div>';
+  if (sm.achieved) html += '<div class="settle-note">注文達成ボーナス込み（基本 ' + fmtInt(sm.ypBase) + ' YP ＋ ボーナス ' + fmtInt(sm.bonus) + ' YP）</div>';
+  if (sm.best) {
+    html += '<div class="settle-best">自己ベスト ' + fmtVal(Math.floor(sm.best.dopa)) + 'ドパ（営業 ' + sm.best.day + '日目）' +
+      (sm.newBest ? ' <span class="settle-stamp">新記録</span>' : '') + '</div>';
+    if (!sm.newBest && sm.nearMiss > 0) html += '<div class="settle-note">自己ベストまであと' + fmtInt(sm.nearMiss) + 'ドパでした。</div>';
+  }
+  if (sm.ach && sm.ach.length) {
+    html += '<div class="settle-ach-title">実績の承認</div>';
+    sm.ach.forEach((a) => { html += '<div class="settle-ach">実績解除：「' + a.name + '」' + a.desc + '</div>'; });
+  }
+  html += '<div class="settle-btns">' +
+    '<button type="button" class="tag-btn" id="btn-to-board">屋台ボードへ</button>' +
+    '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ（営業 ' + (S.runCount + 1) + '日目）</button></div>';
+  box.innerHTML = html;
+  document.getElementById('btn-to-board').addEventListener('click', () => switchSheetTab('board'));
+  document.getElementById('btn-next-run').addEventListener('click', startRun);
+}
+function switchSheetTab(name) {
+  sheetTab = name;
+  document.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
+  if (name === 'board') { renderBoard(); renderPlacement(); }
+  if (name === 'settle') renderSettlement();
+}
+function openSheet(name) {
+  document.getElementById('sheet').classList.remove('hidden');
+  document.getElementById('sheet-open').classList.remove('hidden');
+  switchSheetTab(name || 'settle');
+}
+
+function currentMult() {
+  let m = 1;
+  if (nowSec() < feverUntil) m *= feverMultBase();
+  if (buff && nowSec() < buff.until) m *= buff.mult;
+  return m;
+}
+function isFever() { return nowSec() < feverUntil; }
+
+// カニの次の目的地を引く（SAK-50-4）：フィールド内（x ±FIELD_HALF、z −2.6〜2.2）から。
+// 近すぎる目的地は引き直し、「その場で向きだけ変わる」動きを避ける
+function pickCrabTarget(c) {
+  for (let i = 0; i < 4; i++) {
+    const tx = (Math.random() * 2 - 1) * FIELD_HALF;
+    const tz = -2.6 + Math.random() * 4.8;
+    const dx = tx - c.group.position.x, dz = tz - c.group.position.z;
+    if (dx * dx + dz * dz > 1.0 || i === 3) { c.targetX = tx; c.targetZ = tz; return; }
+  }
+}
+function spawnCrab(kind) {
+  if (crabs.length >= MAX_CRABS && kind !== 'boss') return null;
+  const group = makeCrab(kind);
+  if (!group) return null; // モデル未着の間は出さない
+  // スポーンはステージ全域に散らす（端に集めて中央を空にしない）。端で切れない内側マージンを取る
+  const fromLeft = Math.random() < 0.5;
+  const startX = kind === 'boss' ? (fromLeft ? -FIELD_HALF : FIELD_HALF)
+    : (Math.random() * 2 - 1) * FIELD_HALF;
+  group.position.set(startX, 0, kind === 'boss' ? -1 : -2.6 + Math.random() * 4.8);
+  group.rotation.y = (Math.random() - 0.5) * 0.3; // カニは正面を向いたまま横歩きする
+  scene.add(group);
+  const hp = kind === 'boss' ? bossMaxHp() : 1;
+  const crab = {
+    group, kind, hp, maxHp: hp,
+    bornAt: nowSec(), // 金カニの寿命（13秒、§2）の起点にも使う
+    sinking: 0,       // 金カニが砂へ沈む演出の開始時刻（0=まだ）
+    speed: (fromLeft ? 1 : -1) * (0.4 + Math.random() * 0.4) * (kind === 'boss' ? 0.5 : 1),
+    phase: Math.random() * Math.PI * 2,
+    boss: kind === 'boss',
+    // 断続移動の状態（進む／止まる）。vel は実効速度で、目標速度へなだらかに寄せる
+    moving: true, vel: 0, stateT: 0.4 + Math.random() * 0.6,
+    baseYaw: group.rotation.y,
+    // アニメーションの状態（見た目改訂 §2）：Snap 再生中フラグと、ボスの威嚇Snap間隔
+    snapping: false, snapT: 0,
+    snapTimer: 4 + Math.random() * 2,
+    idleSnapT: 2.5 + Math.random() * 2.5, // SAK-50-3：停止中 Snap の頻度保証タイマー
+    // SAK-50-4：目的地方式の2次元移動（方向と目的地）
+    dirX: fromLeft ? 1 : -1, dirZ: 0, targetX: startX, targetZ: group.position.z,
+    side: startX < -1.5 ? 'left' : startX > 1.5 ? 'right' : 'center', // 配置効果（§6.5）の判定用
+  };
+  pickCrabTarget(crab);
+  // タップ判定は判定ボックスだけに crabRef を付ける（§7-3）
+  if (group.userData.hitbox) group.userData.hitbox.userData.crabRef = crab;
+  animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
+  crabs.push(crab);
+  // 金カニ出現時は Snap を1回（目撃の合図、§2）
+  if (kind === 'gold') crabPlaySnap(crab);
+  return crab;
+}
+function bossMaxHp() { return Math.round((18 + Math.floor(S.popped / 50) * 6) * Math.pow(1.15, Math.max(0, S.rank - 3))); } // §3.3：基礎値は現行式、ランクで微増
+function removeCrab(crab) {
+  const A = crab.group.userData.anim;
+  if (A) A.mixer.stopAllAction();
+  scene.remove(crab.group);
+  crabs = crabs.filter((c) => c !== crab);
+  if (crab.boss) { bossObj = null; S.bossActive = false; }
+}
+function spawnParticles(pos, colorHex, count, big) {
+  for (let i = 0; i < count; i++) {
+    if (particles.length >= MAX_PARTICLES) break;
+    const size = big ? 0.16 + Math.random() * 0.14 : 0.07 + Math.random() * 0.09;
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(size, size, size),
+      new THREE.MeshBasicMaterial({ color: colorHex })
+    );
+    m.position.copy(pos);
+    scene.add(m);
+    const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 2.6;
+    particles.push({
+      mesh: m,
+      vel: new THREE.Vector3(Math.cos(a) * r, 2 + Math.random() * 3.2, Math.sin(a) * r),
+      life: 0.55 + Math.random() * 0.4,
+    });
+  }
+}
+// 連鎖の波及が見える光の輪
+let rings = [];
+function spawnRing(pos, gold) {
+  const m = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.0, 40),
+    new THREE.MeshBasicMaterial({ color: gold ? 0xf2c230 : 0xfff6da, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(pos.x, 0.06, pos.z);
+  scene.add(m);
+  rings.push({ mesh: m, life: 0.38 });
+}
+function addTrauma(v) {
+  trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
+}
+function buzz(pattern) {
+  if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) {} }
+}
+
+const FEED_LINES = [
+  'カニが会議を始めました。議題は「横歩きの今後について」です。',
+  'カニ経済が好調です。カニしか買っていないのに、です。',
+  'カニが甲羅の手入れをしています。経済活動です。',
+  '会議で「ハサミは2本で十分」が可決されました。',
+  'カニが浜辺の巡回を終えました。異常はありません。カニだけでした。',
+  '金カニの目撃情報が寄せられています。現場はこの浜です。',
+  'カニ同士で目配せをしています。何かが決まったようです。',
+];
+/* ================= v3.2 演出チャンネル（DESIGN_SPEC v3.2 §0〜§4） =================
+   演出はチャンネルを分け、同時に走る数を絞る。同時多発時は一番大きいイベント1つに集約する。
+   優先度：専用画面（ボス撃破・転生）＞ フィーバー開会バナー ＞ 金カニ出現・消滅 ＞ 実績承認 ＞ その他notice。
+   負けた通知はキューに入れず破棄する。 */
+const PRIO = { EVENT: 100, FEVER: 90, GOLD: 50, ACH: 40, OTHER: 10 };
+let bannerUntil = 0;   // フィーバーバナーの表示終了時刻（nowSec基準）
+let bannerSeq = 0;
+let eventUntil = 0;    // 専用画面の表示終了時刻
+let eventShownAt = 0;
+let eventSeq = 0;
+function bannerActive() { return nowSec() < bannerUntil; }
+function eventActive() { return nowSec() < eventUntil; }
+
+let noticeTimer = null;
+function notice(text, ms, prio) {
+  // 専用画面の表示中は出さない。バナー表示中は、バナーより格下の通知を出さない（§0）
+  if (eventActive()) return;
+  if (bannerActive() && (prio || PRIO.OTHER) < PRIO.FEVER) return;
+  const el = document.getElementById('notice-board');
+  el.textContent = text; el.classList.remove('hidden');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => el.classList.add('hidden'), ms || 3200);
+}
+function hideNotice() {
+  clearTimeout(noticeTimer);
+  document.getElementById('notice-board').classList.add('hidden');
+}
+// フィーバー開会バナー：見出し＋既存セリフの副題、表示2.0秒（§2）。専用画面の表示中は出さない
+function showFeverBanner() {
+  if (eventActive()) return;
+  hideNotice();
+  const el = document.getElementById('fever-banner');
+  document.getElementById('fever-sub').textContent = 'フィーバー会議が招集されました。全カニ出席です。';
+  el.classList.remove('hidden');
+  bannerUntil = nowSec() + 2.0;
+  const seq = ++bannerSeq;
+  setTimeout(() => { if (seq === bannerSeq) el.classList.add('hidden'); }, 2000);
+}
+// 専用画面：ボス撃破と転生の結果だけ（§0・§3）。2.2秒で自動消去、0.8秒後からはタップで消せる
+function showEventScreen(title, main, sub) {
+  const el = document.getElementById('event-screen');
+  document.getElementById('event-title').textContent = title;
+  document.getElementById('event-main').textContent = main;
+  document.getElementById('event-sub').textContent = sub || '';
+  // 格下のチャンネルはこの瞬間に全部落とす
+  bannerSeq++; document.getElementById('fever-banner').classList.add('hidden'); bannerUntil = 0;
+  hideNotice();
+  el.classList.remove('hidden');
+  eventShownAt = nowSec();
+  eventUntil = eventShownAt + 2.2;
+  const seq = ++eventSeq;
+  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; } }, 2200);
+}
+function dismissEventScreen() {
+  if (!eventActive()) return;
+  if (nowSec() - eventShownAt < 0.8) return; // 表示0.8秒までは消せない
+  eventSeq++;
+  eventUntil = 0;
+  document.getElementById('event-screen').classList.add('hidden');
+}
+
+/* ---------- フローティング数字（§1）：DOMプール再利用、同時12個（低負荷8個）、寿命1.4秒 ---------- */
+const FLOAT_MAX_ACTIVE = LOW_POWER ? 8 : 12;
+let floaterPool = [];   // {el, active, kind, value, x, y, drift, born, final}
+let aggFloater = null;  // depth3以降の集約フローター（連鎖の起点に置く1個）
+let chainSeq = 0;       // 連鎖ごとの通し番号。連鎖が切れたら進めて集約を締める
+function initFloaters() {
+  const box = document.getElementById('floaters');
+  floaterPool = [];
+  for (let i = 0; i < 12; i++) { // DOM総量上限：プール12個（§0）
+    const el = document.createElement('div');
+    el.className = 'floater hidden';
+    box.appendChild(el);
+    floaterPool.push({ el, active: false, kind: 'normal', value: 0, x: 0, y: 0, drift: 0, born: 0, final: false });
+  }
+}
+function worldToScreen(pos, yOff) {
+  const wrap = document.getElementById('stage-wrap');
+  if (!wrap || !camera) return null;
+  const rect = wrap.getBoundingClientRect();
+  const v = new THREE.Vector3(pos.x, (pos.y || 0) + (yOff || 0), pos.z);
+  v.project(camera);
+  if (v.z > 1) return null;
+  return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+}
+function renderFloater(f) {
+  if (f.kind === 'agg') {
+    f.el.innerHTML = '合計 +' + fmtVal(f.value) + 'ドパ <span class="floater-chain">' + f.chainCount + '連鎖</span>';
+  } else if (f.kind === 'auto') {
+    f.el.textContent = '+' + fmtVal(f.value) + '（自動）';
+  } else {
+    f.el.textContent = '+' + fmtVal(f.value) + 'ドパ';
+  }
+}
+function takeFloater(kind) {
+  const activeCount = floaterPool.filter((f) => f.active).length;
+  if (activeCount < FLOAT_MAX_ACTIVE) {
+    const f = floaterPool.find((c) => !c.active);
+    if (f) { f.kind = kind; return f; }
+  }
+  return null;
+}
+function spawnFloater(x, y, value, kind) {
+  let f = takeFloater(kind || 'normal');
+  if (!f) {
+    // プールが尽きたら最も近い既存フローターへ合算する（§1）
+    let best = null, bestD = Infinity;
+    floaterPool.forEach((c) => {
+      if (!c.active || c.kind === 'agg') return;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < bestD) { bestD = d; best = c; }
+    });
+    if (best) { best.value += value; renderFloater(best); }
+    return;
+  }
+  f.active = true; f.value = value; f.x = x; f.y = y;
+  f.drift = (Math.random() * 2 - 1) * 24;
+  f.born = performance.now();
+  f.el.className = 'floater kind-' + f.kind;
+  f.el.style.left = x + 'px'; f.el.style.top = y + 'px';
+  renderFloater(f);
+}
+// depth3以降は個別数字を出さず、連鎖の起点の集約フローターに合計し続ける（§1）
+function addToAggregator(x, y, gain) {
+  if (aggFloater && aggFloater.active && aggFloater.seq === chainSeq && !aggFloater.final) {
+    aggFloater.value += gain;
+    aggFloater.chainCount = chain;
+    aggFloater.born = performance.now(); // 加算のたびに寿命を延ばす
+    renderFloater(aggFloater);
+    return;
+  }
+  const f = takeFloater('agg');
+  if (!f) { // 集約すら取れない時は通常フローターへ寄せる
+    spawnFloater(x, y, gain, 'normal');
+    return;
+  }
+  f.active = true; f.value = gain; f.chainCount = chain; f.seq = chainSeq; f.final = false;
+  f.x = x; f.y = y; f.drift = 0; f.born = performance.now();
+  f.el.className = 'floater kind-agg';
+  f.el.style.left = x + 'px'; f.el.style.top = y + 'px';
+  renderFloater(f);
+  aggFloater = f;
+}
+function updateFloaters() {
+  const t = performance.now();
+  floaterPool.forEach((f) => {
+    if (!f.active) return;
+    const age = (t - f.born) / 1000;
+    if (age >= 1.4) { f.active = false; f.el.className = 'floater hidden'; if (aggFloater === f) aggFloater = null; return; }
+    const k = age / 1.4;
+    const punch = age < 0.12 ? 1.35 - 0.35 * (age / 0.12) : 1.0; // 出現時スケールパンチ（§1）
+    const yy = f.y - 56 * k;
+    const xx = f.x + f.drift * Math.sin(k * Math.PI * 0.5);
+    f.el.style.transform = 'translate(-50%,-50%) translate(' + (xx - f.x) + 'px,' + (yy - f.y) + 'px) scale(' + punch + ')';
+    f.el.style.opacity = age > 1.1 ? String(1 - (age - 1.1) / 0.3) : '1';
+  });
+}
+
+/* ---------- ティッカー（§4）：既存feed枠の位置で1行、滞在10秒、タップで送り、状態ゲート付き ---------- */
+const GOLD_SPOTTED_LINE = '金カニの目撃情報が寄せられています。現場はこの浜です。';
+// 新規セリフ16本は文案待ち（文系担当）。場面とゲートだけをここに定め、文案が入るまでは出さない。
+// text が null の行はプールに入らない（プレースホルダー文は表示しない）。
+const PENDING_TICKER_LINES = [
+  { scene: '累計段階：処理数〜100',        gate: () => S.popped <= 100, text: '処理数がまだ二桁です。カニ側は様子見を続けています。' },
+  { scene: '累計段階：処理数〜1,000',      gate: () => S.popped > 100 && S.popped <= 1000, text: '処理数が三桁に到達しました。記念式典は行われません。' },
+  { scene: '累計段階：処理数〜1万',        gate: () => S.popped > 1000 && S.popped <= 10000, text: '処理数が四桁となりました。集計表の欄が足りなくなりました。' },
+  { scene: '累計段階：処理数〜10万',       gate: () => S.popped > 10000 && S.popped <= 100000, text: '処理数が五桁になりました。報告書は三桁時代の様式のままです。' },
+  { scene: '累計段階：処理数10万超',       gate: () => S.popped > 100000, text: '処理数が六桁を超えました。数えるのをやめることが決定されました。' },
+  { scene: '強化所持：ハサミの握力',       gate: () => S.board.power >= 1, text: '握力の強化が完了しました。カニの挨拶が少し痛くなりました。' },
+  { scene: '強化所持：爆発の巻き込み範囲', gate: () => S.board.radius >= 1, text: '爆発の範囲が拡大されました。近所のカニへの事前連絡は完了しています。' },
+  { scene: '強化所持：会心のハサミ',       gate: () => S.board.crit >= 1, text: '会心の一撃が記録されました。狙っていたかどうかは不明です。' },
+  { scene: '強化所持：自動カニ砲',         gate: () => S.board.auto >= 1, text: '自動カニ砲が稼働中です。見張り役のカニに仕事がなくなりました。' },
+  { scene: '強化所持：会議の進行係',       gate: () => S.board.fever >= 1, text: '進行係が着任しました。会議の終わる時刻が早くなりました。' },
+  { scene: '強化所持：金カニ目撃情報',     gate: () => S.board.gold >= 1, text: '金カニ専用の目撃情報ダイヤルが開設されました。混み合っています。' },
+  { scene: '強化所持：偉いカニ対策班',     gate: () => S.board.boss >= 1, text: '対策班が編成されました。偉いカニへの敬語は従来どおりです。' },
+  { scene: 'フィーバー累計：1回以上',      gate: () => (S.feverCount || 0) >= 1, text: 'フィーバー会議が一度開かれました。前例として記録されます。' },
+  { scene: 'フィーバー累計：10回以上',     gate: () => (S.feverCount || 0) >= 10, text: 'フィーバー会議は十回目を迎えました。もはや通常会議です。' },
+  { scene: '金カニバフ中専用',             gate: () => !!(buff && nowSec() < buff.until), text: '金カニの加護により収益が増えています。根拠は金色であることです。' },
+  { scene: 'ボス撃破後のしばらく',         gate: () => !!(S.lastBossWinAt && Date.now() - S.lastBossWinAt < 120000), text: '偉いカニが退職しました。送別会の予定はありません。' },
+];
+// 金カニの出現・消滅noticeの文案も文案待ち（§2・§4）。出現は既存の目撃情報セリフを流用するので0本、
+// 消滅とバフ終了は流用で賄えないため null の間は表示しない。
+const GOLD_DESPAWN_LINE = '金カニは捕まらないまま姿を消しました。'; // 金カニ消滅notice（§2、SAK-41）
+const GOLD_BUFF_END_LINE = '金の加護は終了しました。収益は通常に戻ります。'; // 金カニバフ終了notice（§2、SAK-41）
+let tickerIdx = -1;
+let tickerTimer = 0;
+let tickerFirstLine = null; // 起動時の挨拶（既存文）を最初の1本として見せる
+function tickerPool() {
+  const pool = FEED_LINES.filter((l) => {
+    if (l === GOLD_SPOTTED_LINE && buff && nowSec() < buff.until) return false; // 目撃情報は金カニ未取得の時だけ（§4）
+    return true;
+  });
+  PENDING_TICKER_LINES.forEach((p) => { if (p.text && p.gate()) pool.push(p.text); });
+  return pool;
+}
+function showTickerLine(text) {
+  const el = document.getElementById('ticker-line');
+  if (!el) return;
+  el.style.opacity = '0';
+  setTimeout(() => { el.textContent = text; el.style.opacity = '1'; }, 200); // 切替フェード0.4秒の前半
+}
+function advanceTicker() {
+  if (tickerFirstLine) { const t = tickerFirstLine; tickerFirstLine = null; showTickerLine(t); return; }
+  const pool = tickerPool();
+  if (!pool.length) return;
+  tickerIdx = (tickerIdx + 1) % pool.length;
+  showTickerLine(pool[tickerIdx]);
+}
+
+// 連鎖爆発：タップ起点から半径内を芋づるに。深くなるほど半径は減衰する
+function explode(crab, depth, isCrit) {
+  if (!crabs.includes(crab) || crab.sinking) return;
+  const pos = crab.group.position.clone();
+  pos.y += CRAB_DIMS.h * (crab.group.userData.baseScale || 0.8) * 1.1; // 粒子と数字は甲羅の少し上から出す
+  const wasBoss = crab.boss;
+  const wasGold = crab.kind === 'gold';
+
+  const dmg = wasBoss ? (1 + S.board.boss) : 1;
+  crab.hp -= dmg;
+  if (crab.hp > 0) {
+    spawnParticles(pos, 0xe6392b, 9, false);
+    sfxPop(depth);
+    addTrauma(0.25);
+    hitstopUntil = Math.max(hitstopUntil, nowSec() + 0.03);
+    updateUI();
+    return;
+  }
+
+  removeCrab(crab);
+  chain++;
+  chainTimer = 1.2;
+
+  // 報酬：数字の加算と表示更新を、演出より先に必ず通す（タップ→数字が追える形）
+  let gain = tapPower();
+  if (wasGold) gain *= 8;
+  if (wasBoss) gain *= 60;
+  if (isCrit) gain *= critMult();
+  gain *= currentMult();
+  S.totalDopa += gain;
+  S.popped++;
+  if (wasBoss) S.lastBossWinAt = Date.now();
+  /* 発生源別の内訳（SESSION_SPEC §5.1）：タップ／会心／連鎖／金カニは排他の区分で数え、
+     フィーバー行だけ「フィーバー中に発生したドパ総額」として重ねて数える。
+     ボス報酬はその場で加算せず、精算の「ボス撃破」行に一括計上する（§3.3） */
+  if (run) {
+    run.poppedRun++;
+    if (chain > run.maxChain) run.maxChain = chain;
+    if (isFever()) run.src.fever += gain;
+    if (wasBoss) {
+      run.src.boss += gain;
+      run.bossResult = '撃破';
+    } else {
+      S.dopa += gain;
+      let g = gain;
+      if (buff && nowSec() < buff.until && !wasGold) { // 金カニバフ中の増分は金カニ行へ（§5.1）
+        const inc = g * (1 - 1 / buff.mult);
+        run.src.gold += inc; g -= inc;
+      }
+      if (wasGold) run.src.gold += g;
+      else if (depth > 0) { run.src.chain += g; run.srcCount.chainPopped++; }
+      else if (isCrit) { run.src.crit += g; run.srcCount.critHits++; }
+      else { run.src.tap += g; run.srcCount.tapPopped++; }
+    }
+  } else {
+    S.dopa += gain;
+  }
+  updateUI();
+  saveGame(); // 変更のたびに即時保存（localStorage同期書き込み）
+
+  // 音は数字より先に鳴らす（§1）。その直後にフローティング数字を出す
+  if (isCrit) sfxCrit(); else sfxPop(depth);
+  const sp = worldToScreen(pos, 0.25);
+  if (sp) {
+    const sx = sp.x + (Math.random() * 60 - 30); // 開始位置をずらして重なりを散らす（§1）
+    if (depth >= 3) addToAggregator(sx, sp.y, gain); // depth3以降は集約フローターへ（§1）
+    else spawnFloater(sx, sp.y, gain, isCrit ? 'crit' : 'normal');
+  }
+  spawnRing(pos, wasGold || isFever());
+
+  // 演出：粒子は連鎖depthで減衰させる（§1。通常カニ depth 0=9／1=7／2=5／3以降=3）
+  const depthCount = [9, 7, 5, 3][Math.min(depth, 3)];
+  const tier = wasBoss ? 38 : wasGold ? (depth === 0 ? 24 : 12) : isCrit ? 14 : depthCount;
+  spawnParticles(pos, wasGold ? 0xf2a007 : 0xe6392b, tier, wasBoss || isCrit);
+  spawnParticles(pos, 0xfff3d6, Math.floor(tier / 2), false);
+  addTrauma(wasBoss ? 0.85 : wasGold ? 0.5 : 0.3);
+  hitstopUntil = Math.max(hitstopUntil, nowSec() + (wasBoss ? 0.1 : isCrit ? 0.05 : 0.03));
+  if (wasBoss) {
+    buzz([200, 100, 200]);
+    // ボス撃破は専用画面で見せる（§2・§3）。実報酬＋既存セリフを流用
+    showEventScreen('偉いカニが退職しました', '+' + fmtVal(gain) + 'ドパ（精算でお渡し）',
+      '速報：常務取締役カニ、退職。次の偉いカニの就任式が予定されています。');
+    sfxFever(); // 既存ジングルの流用（新規合成はしない、§2）
+  }
+
+  if (wasGold) {
+    const table = [{ m: 2, d: 15 }, { m: 3, d: 12 }, { m: 5, d: 10 }];
+    const pick = table[Math.floor(Math.random() * table.length)];
+    buff = { mult: pick.m, until: nowSec() + pick.d, endNotified: false };
+    sfxGold();
+    notice('金カニ効果：×' + pick.m + '（' + pick.d + '秒間）。カニたちがざわついています。', 3200, PRIO.GOLD);
+  }
+
+  // フィーバー予告：24連鎖の瞬間だけスロー＋ズーム（1回のフィーバーにつき1回、§2）
+  if (chain === 24 && !isFever()) {
+    slowUntil = nowSec() + (LOW_POWER ? 0.2 : 0.3);
+  }
+  if (chain >= 25 && !isFever()) {
+    feverUntil = nowSec() + feverDuration();
+    S.feverCount = (S.feverCount || 0) + 1;
+    if (run) run.srcCount.feverRuns++;
+    sfxFever(); buzz([60, 40, 60, 40, 120]);
+    showFeverBanner();
+    // フィーバー開会の合図：表示中の通常カニ全匹が Snap を1回鳴らす（見た目改訂 §2）
+    crabs.forEach((c) => { if (c.kind === 'normal') crabPlaySnap(c); });
+  }
+
+
+  const radius = chainRadiusFor(crab) * Math.pow(0.93, depth);
+  const minRadius = chainRadiusFor(crab) * 0.4;
+  const r = Math.max(radius, minRadius);
+  const neighbors = crabs.filter((c) => !c.sinking && c.group.position.distanceTo(pos) <= r + (c.boss ? 1 : 0));
+  neighbors.forEach((n, i) => {
+    setTimeout(() => explode(n, depth + 1, false), 70 * (i + 1));
+  });
+
+  checkAchievements();
+  updateUI();
+}
+
+// ================= 実績 =================
+const ACHIEVEMENTS = [
+  { id: 'p10',   name: '新人研修修了',       desc: 'カニを10匹処理した。研修は以上です。',        hint: 'ヒント：カニを合計10匹タップすると承認されます。', test: () => S.popped >= 10 },
+  { id: 'p100',  name: 'カニ経済の担い手',   desc: 'カニを100匹処理した。経済は回っています。',  hint: 'ヒント：カニを合計100匹処理すると昇進します。', test: () => S.popped >= 100 },
+  { id: 'p1000', name: 'カニ長者',           desc: 'カニを1,000匹処理した。長者番付に載るのはカニだけです。', hint: 'ヒント：カニを合計1,000匹処理すると番付に載ります。', test: () => S.popped >= 1000 },
+  { id: 'd1m',   name: '会議室の主',         desc: '総ドパ100万到達。会議室はあなたのものです。カニの許可は取れています。', hint: 'ヒント：総ドパが100万に届くと会議室がもらえます。', test: () => S.totalDopa >= 1e6 },
+  { id: 'reb1',  name: '生まれ直したカニ',   desc: '1回転生した。前世の記憶はハサミの感触だけ残っています。', hint: 'ヒント：事務所で1回転生すると承認されます。', test: () => S.stones >= 1 },
+];
+function checkAchievements() {
+  ACHIEVEMENTS.forEach((a) => {
+    if (!S.ach[a.id] && a.test()) {
+      S.ach[a.id] = true;
+      // 承認表示は精算画面に集約する（SESSION_SPEC §3・§5.4）。ラン中の notice 乱発を防ぐ
+      pendingAch.push(a);
+      renderAchievements();
+    }
+  });
+}
+function renderAchievements() {
+  const box = document.getElementById('achievements');
+  box.innerHTML = '';
+  ACHIEVEMENTS.forEach((a) => {
+    const div = document.createElement('div');
+    const unlocked = !!S.ach[a.id];
+    div.className = 'ach-row' + (unlocked ? '' : ' locked');
+    // 未解放は名前を伏せ、その実績専用のヒント文そのものを主表示にする
+    // （読めない黒塗りや「？？？」の同文繰り返しにしない。承認待ちは赤い判子で示す）
+    div.innerHTML = unlocked
+      ? '<span class="ach-name">' + a.name + '</span><div class="ach-desc">' + a.desc + '</div>'
+      : '<span class="ach-stamp">未承認</span><div class="ach-hint-main">' + a.hint + '</div>';
+    box.appendChild(div);
+  });
+}
+
+// ================= UI =================
+function nodeUnlockText(n) {
+  if (!n.unlock) return '';
+  if (n.unlock.rank) return '祭りランク ' + n.unlock.rank + ' 到達で解禁';
+  return '「' + NODE_BY_ID[n.unlock.id].name + '」Lv.' + n.unlock.lv + ' で解禁';
+}
+// 強化の効果量（§3）：木札への常時表示と購入ストリップの前値→後値で同じ実数を使う。書式は仕様固定
+function effectParts(id, lv) {
+  switch (id) {
+    case 'power':  return { label: 'タップ', value: '+' + fmtVal((1 + lv * 2) * prestigeMult()) + 'ドパ' };
+    case 'radius': return { label: '連鎖半径', value: (2.1 + lv * 0.35).toFixed(1) };
+    case 'crit':   return { label: '会心', value: fmtVal(Math.min(0.05 + lv * 0.03, 0.5) * 100) + '%・×5' };
+    case 'auto':   return { label: '自動', value: '毎秒 +' + fmtVal(lv * tapPower() * 0.35) + 'ドパ' };
+    case 'fever':  return { label: 'フィーバー', value: '×' + fmtVal(3 + lv * 0.5) + '・' + fmtVal(10 + lv * 1.5) + '秒' };
+    case 'gold':   return { label: '金カニ出現', value: fmtVal((0.02 + lv * 0.008) * 100) + '%' };
+    case 'boss':   return { label: 'ボスへの効き', value: (1 + lv) + '発分' };
+    case 'spring': return { label: '湧き間隔', value: '×' + fmtVal(1 - 0.05 * lv) };
+    case 'nest':   return { label: '金カニ寿命', value: '+' + fmtVal(1.5 * lv) + '秒' };
+    case 'hours':  return { label: '営業時間', value: fmtVal(40 + 2 * lv) + '秒' };
+    case 'prep':   return { label: '仕込み', value: '開店5秒 ×' + fmtVal(1 - 0.1 * lv) };
+    case 'regular': return { label: '注文ボーナス', value: '×' + fmtVal(1.5 + 0.1 * lv) };
+  }
+  return { label: '', value: '' };
+}
+// 購入の一拍（§3）：ゲームは止めず、強化タブ先頭の購入ストリップで前値→後値と既存descを見せる
+let buyStripTimer = null;
+function showBuyResult(u, lvBefore, lvAfter) {
+  const el = document.getElementById('buy-result');
+  if (!el) return;
+  const before = effectParts(u.id, lvBefore);
+  const after = effectParts(u.id, lvAfter);
+  el.innerHTML =
+    '<div class="buy-main">' + u.name + ' Lv.' + lvBefore + '→' + lvAfter + '／' +
+    after.label + ' ' + before.value + '→' + after.value + '</div>' +
+    '<div class="buy-desc">' + u.desc + '</div>';
+  el.classList.remove('hidden');
+  el.classList.add('fresh');
+  clearTimeout(buyStripTimer);
+  buyStripTimer = setTimeout(() => el.classList.remove('fresh'), 2200); // 強調は2.2秒だけ、文は次の購入まで残す
+}
+function renderBoard() {
+  const ypEl = document.getElementById('board-yp');
+  if (ypEl) ypEl.textContent = '屋台ポイント ' + fmtInt(S.yp) + ' YP／祭りランク ' + S.rank + '／営業 ' + S.runCount + '日';
+  const box = document.getElementById('board-nodes');
+  if (!box) return;
+  box.innerHTML = '';
+  BRANCHES.forEach((branch) => {
+    const h = document.createElement('div');
+    h.className = 'branch-title';
+    h.textContent = branch;
+    box.appendChild(h);
+    NODES.filter((n) => n.branch === branch).forEach((n) => {
+      const lv = nodeLv(n.id);
+      if (!nodeUnlocked(n)) {
+        // 未解禁は解禁条件をそのまま書いたヒント行にする（常駐版の追加修正3の作法を維持）
+        const div = document.createElement('div');
+        div.className = 'tag locked';
+        div.innerHTML = '<span><span class="tag-name">まだ見ぬ木札</span>' +
+          '<div class="tag-desc">解禁条件：' + nodeUnlockText(n) + '。カニの人事です。</div></span>';
+        box.appendChild(div);
+        return;
+      }
+      const maxed = lv >= n.max;
+      const cost = maxed ? null : nodeCost(n);
+      const eff = effectParts(n.id, lv);
+      const btn = document.createElement('button');
+      btn.className = 'tag' + (!maxed && S.yp < cost ? ' cant' : '');
+      btn.innerHTML =
+        '<span><span class="tag-name">' + n.name + '</span><span class="tag-lv">Lv.' + lv + '</span>' +
+        '<div class="tag-desc">' + n.desc + '</div>' +
+        '<div class="tag-effect">いま ' + eff.label + ' ' + eff.value + '</div></span>' +
+        '<span class="tag-cost">' + (maxed ? '最大Lv' : fmt(cost) + ' YP') + '</span>';
+      btn.addEventListener('click', () => {
+        if (maxed) { notice('これ以上は大きくなりません。カニの都合です。'); return; }
+        const c = nodeCost(n);
+        if (S.yp < c) { notice('屋台ポイントが足りません。カニは無言でこちらを見ています。'); return; }
+        const lvBefore = nodeLv(n.id);
+        S.yp -= c; S.board[n.id]++;
+        sfxBuy();
+        showBuyResult(n, lvBefore, S.board[n.id]); // 購入フィードバックは購入ストリップへ（v3.2 §3をボードにも適用）
+        renderBoard(); renderPlacement(); updateUI(); saveGame();
+        syncAutoWorker();
+      });
+      box.appendChild(btn);
+    });
+  });
+}
+/* 配置（§6.5）：配置ノード2種×浜の3地点の3択。変更はラン間だけ・無料・何度でも */
+const PLACE_DEFS = [
+  { id: 'spring', name: 'カニの湧き水', center: '中央：間隔短縮が素直に効く', side: '左右：間隔短縮は半分、その側に湧いたカニの連鎖半径 +0.3' },
+  { id: 'nest',   name: '金カニの巣',   center: '中央（屋台寄り）：寿命延長が素直に効く', side: '両端：寿命延長は半分、金カニ出現率 +0.4%' },
+];
+const PLACE_LABELS = { left: '左', center: '中央', right: '右' };
+function renderPlacement() {
+  const box = document.getElementById('placement');
+  if (!box) return;
+  box.innerHTML = '';
+  PLACE_DEFS.forEach((pd) => {
+    const row = document.createElement('div');
+    row.className = 'place-row';
+    if (nodeLv(pd.id) < 1) {
+      row.innerHTML = '<div class="place-name">' + pd.name + 'の置き場所</div>' +
+        '<div class="place-note">「' + pd.name + '」の木札を買うと、置き場所を選べます。</div>';
+      box.appendChild(row);
+      return;
+    }
+    let btns = '';
+    ['left', 'center', 'right'].forEach((p) => {
+      btns += '<button type="button" class="place-btn' + (S.place[pd.id] === p ? ' active' : '') + '" data-place="' + p + '">' + PLACE_LABELS[p] + '</button>';
+    });
+    row.innerHTML = '<div class="place-name">' + pd.name + 'の置き場所</div>' +
+      '<div class="place-btns">' + btns + '</div>' +
+      '<div class="place-note">' + pd.center + '／' + pd.side + '。変更は無料です。</div>';
+    row.querySelectorAll('.place-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        S.place[pd.id] = b.dataset.place;
+        renderPlacement(); saveGame();
+      });
+    });
+    box.appendChild(row);
+  });
+}
+
+function updateUI() {
+  document.getElementById('ui-dopa').textContent = fmt(S.dopa);
+  document.getElementById('ui-persec').textContent = '毎秒 ' + fmtVal(phase === 'run' ? autoPerSec() * currentMult() : 0); // 自動係はラン内でのみ働く（§8：オフライン収益は廃止）
+  document.getElementById('ui-mult').textContent = '×' + (Math.round(currentMult() * 10) / 10);
+  const bf = document.getElementById('ui-buff');
+  // hud-sub の常駐表示：フィーバー残り秒と金カニバフを「／」で並べ、最大2項目まで（§2）
+  const items = [];
+  if (isFever()) items.push('フィーバー あと ' + Math.ceil(feverUntil - nowSec()) + ' 秒');
+  if (buff && nowSec() < buff.until) items.push('金カニバフ ×' + buff.mult + '（あと ' + Math.ceil(buff.until - nowSec()) + ' 秒）');
+  bf.textContent = items.slice(0, 2).join('／');
+  const pn = document.getElementById('prestige-note');
+  if (pn) pn.textContent = 'のれん分けは準備中です（第2期）。転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + (Math.round(prestigeMult() * 10) / 10);
+  updateMilestoneBoard(false);
+  updateFestival();
+}
+// フィーバー時は浜辺全体が祭り状態（提灯が光り、屋台の幕が金色に変わる）。通常時は光らせない
+let festivalOn = false;
+function updateFestival() {
+  const on = isFever();
+  if (on === festivalOn) return;
+  festivalOn = on;
+  festivalParts.lanterns.forEach((m) => { m.emissiveIntensity = on ? 1.7 : 0.35; });
+  festivalParts.roofs.forEach((m) => { m.color.set(on ? 0xf2c230 : 0xffffff); });
+}
+
+/* ---------- 自動の可視化（§3「働く存在」） ----------
+   自動カニ砲 Lv.1以上で屋台の脇に「自動係」カニを常駐させ、1秒ごとの働きを見せる。
+   自動係は makeCrab('auto') で作る：固定色（橙）＋藍のはちまき＋ティックごとの Snap で、
+   通常カニと見分けが付く（見た目改訂 §2・§7-7、追加修正2）。
+   経済の加算そのものはメインループ側で実時間ベースに行う（追加修正1）。
+   ここでは「実際に加算された量」をそのまま表示する（表示と実加算を一致させる）。 */
+let autoWorker = null;
+let autoTickTimer = 0;
+let autoSnapT = 0;      // 自動係の Snap 再生の残り（実時間秒）。終わったら Idle へ戻す
+let autoSecondAccum = 0; // 直近1秒間に実際に加算された自動収入（表示はこの実測値を使う）
+function syncAutoWorker() {
+  const want = !!(S && S.board.auto >= 1 && phase === 'run'); // 自動係はラン内の存在（§3）
+  if (want && !autoWorker && crabProto && scene) {
+    autoWorker = makeCrab('auto');
+    if (!autoWorker) return;
+    autoWorker.scale.setScalar(autoWorker.userData.baseScale * 0.7); // 通常カニより小さくてよい
+    autoWorker.position.set(3.55, 0, -3.35); // 屋台（x=5.0）の脇の定位置
+    autoWorker.rotation.y = -0.25;
+    scene.add(autoWorker);
+  } else if (!want && autoWorker) {
+    const A = autoWorker.userData.anim;
+    if (A) A.mixer.stopAllAction();
+    scene.remove(autoWorker);
+    autoWorker = null;
+  }
+}
+// realDt は実時間の経過秒。1秒ごとに Snap＋輪＋実加算分のフローターを出す
+function autoWorkerTick(realDt) {
+  if (!autoWorker) { autoSecondAccum = 0; return; }
+  const A = autoWorker.userData.anim;
+  if (A) A.mixer.update(realDt);
+  if (autoSnapT > 0) {
+    autoSnapT -= realDt;
+    if (autoSnapT <= 0) animSet(autoWorker, 'idle');
+  }
+  autoTickTimer -= realDt;
+  if (autoTickTimer > 0) return;
+  autoTickTimer = 1.0;
+  // 仕事ティックで Snap を1回（1.6秒のクリップを timeScale 1.5 で約1.07秒に収める。見た目改訂 §2）
+  animSet(autoWorker, 'snap', { once: true, timeScale: 1.5 });
+  autoSnapT = 1.6 / 1.5;
+  // 近くの通常カニ1匹へ小さい光の輪を出す
+  let target = null, bestD = Infinity;
+  crabs.forEach((c) => {
+    if (c.kind !== 'normal' || c.sinking) return;
+    const d = c.group.position.distanceTo(autoWorker.position);
+    if (d < bestD) { bestD = d; target = c; }
+  });
+  if (target) spawnRing(target.group.position.clone(), false);
+  // 表示する数字は、この1秒に実際に加算された量そのもの（追加修正1：表示と実加算の一致）
+  const gained = autoSecondAccum;
+  autoSecondAccum = 0;
+  if (gained > 0) {
+    const sp = worldToScreen(autoWorker.position, 0.35);
+    if (sp) spawnFloater(sp.x, sp.y, gained, 'auto');
+  }
+}
+
+function doPrestige() {
+  // のれん分け（転生）は第2期（SESSION_SPEC §6.4・§9）。式と置き場所は仕様に固定済みで、実行だけを止める
+  notice('のれん分けは準備中です。屋台はまだ1軒です。', 3200);
+}
+
+// ================= 入力（タップ→数字を必ず通す） =================
+function crabFromObject(obj) {
+  let n = obj;
+  while (n) {
+    if (n.userData) {
+      if (n.userData.crabRef) return n.userData.crabRef;
+      if (n.userData.crabRoot && n.userData.crabRoot.userData.crabRef) return n.userData.crabRoot.userData.crabRef;
+    }
+    n = n.parent;
+  }
+  return null;
+}
+function pickCrab(clientX, clientY) {
+  const wrap = document.getElementById('stage-wrap');
+  const rect = wrap.getBoundingClientRect();
+  const px = clientX - rect.left, py = clientY - rect.top;
+  // 第1段：レイキャスト（対象は個体ごとの判定ボックスだけ。§7-3）
+  pointerV.x = (px / rect.width) * 2 - 1;
+  pointerV.y = -(py / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerV, camera);
+  const meshes = [];
+  crabs.forEach((c) => { if (c.group.userData.hitbox) meshes.push(c.group.userData.hitbox); });
+  const hits = raycaster.intersectObjects(meshes, false);
+  for (let i = 0; i < hits.length; i++) {
+    const crab = crabFromObject(hits[i].object);
+    if (crab && crabs.includes(crab) && !crab.sinking) return crab;
+  }
+  // 第2段：指の大きさに合わせた画面距離フォールバック（カニ本体より広く取る）
+  const v = new THREE.Vector3();
+  let best = null, bestD = Infinity;
+  crabs.forEach((c) => {
+    if (c.sinking) return;
+    v.copy(c.group.position); v.y += 0.3; v.project(camera);
+    if (v.z > 1) return;
+    const sx = (v.x * 0.5 + 0.5) * rect.width;
+    const sy = (-v.y * 0.5 + 0.5) * rect.height;
+    const d = Math.hypot(sx - px, sy - py);
+    // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する。
+    // 広さはカニの実幅（ワールド単位）から決める（通常0.45→約110px、ボスは実寸に応じて広く）
+    const worldW = CRAB_NATIVE_WIDTH * (c.group.userData.baseScale || 0.8);
+    const threshold = Math.max(105, 245 * worldW);
+    if (d < threshold && d < bestD) { bestD = d; best = c; }
+  });
+  return best;
+}
+function onPointerDown(ev) {
+  ensureAudio();
+  requestWakeLock();
+  const crab = pickCrab(ev.clientX, ev.clientY);
+  if (crab) {
+    const isCrit = Math.random() < critChance();
+    explode(crab, 0, isCrit);
+  }
+}
+
+// ================= Wake Lock / 全画面 =================
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch (e) { /* 対応環境だけでよい */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { requestWakeLock(); resize(); }
+  else saveGame();
+});
+
+// ================= メインループ =================
+// ボス体力バー（§2）：ボス出現中だけ、頭上に名前・体力・残り秒を1要素で投影表示する
+function updateBossBar() {
+  const el = document.getElementById('boss-bar');
+  if (!bossObj || !crabs.includes(bossObj)) { el.classList.add('hidden'); return; }
+  const sp = worldToScreen(bossObj.group.position, 0.5);
+  if (!sp) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.style.left = sp.x + 'px';
+  el.style.top = sp.y + 'px';
+  document.getElementById('boss-hp-fill').style.width =
+    Math.max(0, Math.min(100, (bossObj.hp / bossObj.maxHp) * 100)) + '%';
+  document.getElementById('boss-time').textContent =
+    'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (bossObj.bornAt || nowSec())))) + ' 秒';
+}
+let lastT = performance.now();
+let lastAutoRealT = performance.now(); // 自動収入の実時間積算の起点（追加修正1）
+let uiTimer = 0;
+const BASE_FOV = 50;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const rawDt = Math.min(0.05, (t - lastT) / 1000);
+  lastT = t;
+  const frozen = nowSec() < hitstopUntil;
+  // フィーバー予告のスロー（§2）：時間倍率0.35。ヒットストップとは別に効かせる
+  const slowmo = nowSec() < slowUntil;
+  const dt = frozen ? 0 : rawDt * (slowmo ? 0.35 : 1);
+  // カメラズーム×1.15まで（低負荷モードではズームなし）
+  const targetFov = (slowmo && !LOW_POWER) ? BASE_FOV / 1.15 : BASE_FOV;
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, rawDt * 14);
+    camera.updateProjectionMatrix();
+  } else if (camera.fov !== targetFov) {
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
+  }
+
+  /* 自動収入は実時間で積算する（追加修正1）。
+     以前はフレーム間隔を 0.05秒に丸めた dt で加算していたため、低fps環境では
+     ゲーム内時間が実時間より遅く進み、「表示の毎秒」より実際の増え方が
+     大きく下回っていた（実測で表示の約1/4）。表示レート（autoPerSec）と
+     実加算を同じ実時間に揃え、1秒ごとの表示も実加算の実測値を使う。 */
+  const realAutoDt = Math.min((t - lastAutoRealT) / 1000, 8 * 3600);
+  lastAutoRealT = t;
+  if (phase === 'run' && autoPerSec() > 0 && realAutoDt > 0) { // 自動係はラン内でのみ働く（§8）
+    const gain = autoPerSec() * currentMult() * realAutoDt;
+    S.dopa += gain; S.totalDopa += gain;
+    autoSecondAccum += gain;
+    if (run) {
+      run.src.auto += gain;
+      run.srcCount.autoSec += realAutoDt;
+      if (isFever()) run.src.fever += gain;
+    }
+  }
+
+  /* ランの進行（SESSION_SPEC §2）：タイマ満了のみで終了。スポーンはフェーズで漸減し、
+     ラストオーダーでは新規スポーンを止める。ボスはランク3以上で営業・後半の頭に1回来店（§3.3） */
+  if (phase === 'run' && run) {
+    run.t += rawDt;
+    if (S.rank >= 3 && !run.bossSpawned && runTNorm() >= 20) {
+      run.bossSpawned = true;
+      bossObj = spawnCrab('boss');
+      if (bossObj) {
+        bossObj.bornAt = nowSec();
+        sfxBoss();
+        notice('常務取締役カニが視察に来ました。閉店までの勝負です。逃げられても損失はありません。', 4200);
+      }
+    }
+    if (run.t >= run.dur) {
+      endRun();
+    } else if (runPhaseName() !== 'last') {
+      spawnTimer -= rawDt;
+      if (spawnTimer <= 0) {
+        spawnTimer = spawnInterval() * (0.85 + Math.random() * 0.3);
+        const kind = Math.random() < goldChance() ? 'gold' : 'normal';
+        const spawned = spawnCrab(kind);
+        // 金カニ出現notice：既存の目撃情報セリフを流用する（§2・§4）
+        if (kind === 'gold' && spawned) { run.srcCount.goldSeen++; notice(GOLD_SPOTTED_LINE, 3200, PRIO.GOLD); }
+      }
+    }
+  }
+
+  /* カニの移動（見た目改訂 §2）：断続移動の状態機械はそのままに、状態とクリップを対応させる。
+     移動中＝Walk（timeScale は速度連動）、停止中＝Idle、停止入り25%で Snap、
+     ボスは4〜6秒間隔で Snap（威嚇）。旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は
+     本物のアニメーションと二重に動くため全廃した。 */
+  crabs.forEach((c) => {
+    const A = c.group.userData.anim;
+    c.stateT -= dt;
+    if (c.stateT <= 0) {
+      c.moving = !c.moving;
+      c.stateT = c.moving ? 0.45 + Math.random() * 0.55 : 0.8 + Math.random() * 1.7;
+      if (!c.snapping) animSet(c.group, c.moving ? 'walk' : 'idle');
+      // 停止に入った瞬間、25%の確率で Snap を1回（§2）
+      if (!c.moving && Math.random() < 0.25) crabPlaySnap(c);
+    }
+    // 目的地へ向けて進む（SAK-50-4）：方向は dirX/dirZ、速さは従来どおり speed の大きさ
+    if (c.moving) {
+      const dx = c.targetX - c.group.position.x;
+      const dz = c.targetZ - c.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.2) pickCrabTarget(c);
+      else { c.dirX = dx / dist; c.dirZ = dz / dist; }
+    }
+    const targetV = c.moving ? Math.abs(c.speed) : 0;
+    c.vel += (targetV - c.vel) * Math.min(1, dt * 9); // 進み始めと止まり際をなだらかにする
+    c.group.position.x += c.dirX * c.vel * dt;
+    c.group.position.z += c.dirZ * c.vel * dt;
+    if (!c.sinking) c.group.position.y = 0;
+    // 向き（SAK-50-4）：歩行軸（モデルX）が進行方向と一致する yaw を目標に、
+    // 顔がカメラ側を向く解（cos が + の側）を選んで最短弧で滑らかに回す。
+    // 止まっている間は向きを保つ
+    if (c.vel > 0.02) {
+      let targetYaw = Math.atan2(-c.dirZ, c.dirX);
+      if (Math.cos(targetYaw) < 0) targetYaw += Math.PI;
+      let dy = targetYaw - c.group.rotation.y;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      c.group.rotation.y += dy * Math.min(1, dt * 5);
+    }
+    // Snap 再生が終わったら、その時点の状態クリップへ戻る
+    if (c.snapping) {
+      c.snapT -= dt;
+      if (c.snapT <= 0) {
+        c.snapping = false;
+        animSet(c.group, c.moving ? 'walk' : 'idle');
+      }
+    }
+    // 停止中の Snap（SAK-50-3）：止まっている個体は停止時間の累計 2.5〜5 秒に
+    // 1回は必ず Snap する（観察可能な頻度を保証）。移動中・再生中・沈降中・ボスは対象外
+    if (!c.boss && !c.moving && !c.snapping && !c.sinking) {
+      c.idleSnapT -= dt;
+      if (c.idleSnapT <= 0) {
+        c.idleSnapT = 2.5 + Math.random() * 2.5;
+        crabPlaySnap(c);
+      }
+    }
+    // ボスは常駐中 4〜6秒間隔で Snap（威嚇、§2）
+    if (c.boss && !c.snapping) {
+      c.snapTimer -= dt;
+      if (c.snapTimer <= 0) {
+        c.snapTimer = 4 + Math.random() * 2;
+        crabPlaySnap(c);
+      }
+    }
+    if (A) {
+      // Walk の脚運びを地面の速度に追随させる（脚が滑って見えないように、§2）
+      if (A.current === 'walk' && A.actions.walk) {
+        A.actions.walk.timeScale = THREE.MathUtils.clamp(Math.abs(c.vel) / 0.55, 0.5, 1.6);
+      }
+      A.mixer.update(dt);
+    }
+    if (c.group.userData.bossSign) c.group.userData.bossSign.rotation.y = -c.group.rotation.y;
+    // フィールド外へ出そうになったらクランプして目的地を引き直す（SAK-50-4）
+    if (c.group.position.x > FIELD_HALF || c.group.position.x < -FIELD_HALF ||
+        c.group.position.z > 2.2 || c.group.position.z < -2.6) {
+      c.group.position.x = THREE.MathUtils.clamp(c.group.position.x, -FIELD_HALF, FIELD_HALF);
+      c.group.position.z = THREE.MathUtils.clamp(c.group.position.z, -2.6, 2.2);
+      pickCrabTarget(c);
+    }
+  });
+
+  // 検品用オーバーレイ（?debug=1 のみ）：Snap発火数とアニメ状態の内訳を数で出す
+  if (KD_DEBUG) {
+    kdDebugT -= rawDt;
+    if (kdDebugT <= 0) {
+      kdDebugT = 0.5;
+      if (!kdDebugEl) {
+        kdDebugEl = document.createElement('div');
+        kdDebugEl.style.cssText = 'position:fixed;left:8px;top:8px;z-index:999;background:rgba(0,0,0,0.75);color:#0f0;font:12px monospace;padding:6px 8px;white-space:pre;';
+        document.body.appendChild(kdDebugEl);
+      }
+      const counts = {};
+      crabs.forEach((c) => {
+        const cur = (c.group.userData.anim || {}).current || '?';
+        counts[cur] = (counts[cur] || 0) + 1;
+      });
+      const c0 = crabs[0];
+      const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
+        : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
+      kdDebugEl.textContent = 'build SAK-53\nphase: ' + phaseLabel +
+        '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
+        '\nrunDopa: ' + Math.floor(runTotalDopa()) +
+        '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
+        '\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+        '\nanim: ' + JSON.stringify(counts) +
+        (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
+          '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
+          '\ncrab0 dir: ' + c0.dirX.toFixed(2) + ', ' + c0.dirZ.toFixed(2) : '');
+    }
+  }
+
+  // 環境の動き：雲が流れ、波の泡が往復し、海の筋が流れる
+  clouds.forEach((cl) => {
+    cl.position.x += cl.userData.speed * rawDt;
+    if (cl.position.x > 16) cl.position.x = -16;
+  });
+  if (foamStrip) {
+    foamStrip.position.z = -4.1 + Math.sin(t / 1400) * 0.28;
+    foamStrip.material.opacity = 0.7 + Math.sin(t / 1400) * 0.2;
+  }
+  if (seaTex) seaTex.offset.x = (t / 1000) * 0.008;
+  // 法線マップはカラーと逆向きにずらす（相対スクロール、見た目改訂 §3）
+  if (seaNormalTex) seaNormalTex.offset.x = -(t / 1000) * 0.020;
+  // 立て看板の緩い追随（§5）：カメラ方位へ ±0.3rad まで、毎フレーム6%ずつ寄せる。
+  // シェイク中（trauma が残っている間）は追随を止める（看板が揺れに合わせて動いて見えないように）
+  if (boardGroup && trauma <= 0) {
+    const camAz = Math.atan2(camera.position.x - boardGroup.position.x, camera.position.z - boardGroup.position.z);
+    const targetYaw = THREE.MathUtils.clamp(camAz, BOARD_BASE_YAW - 0.3, BOARD_BASE_YAW + 0.3);
+    boardGroup.rotation.y += (targetYaw - boardGroup.rotation.y) * 0.06;
+  }
+
+  // 金カニの寿命（§2）：出現から13秒で砂へ沈んで消える。残り2秒は点滅、脈動は常時
+  crabs.slice().forEach((c) => {
+    if (c.kind !== 'gold') return;
+    const age = nowSec() - (c.bornAt || nowSec());
+    if (c.sinking) {
+      const k = (nowSec() - c.sinking) / 0.4;
+      c.group.position.y = -0.3 * Math.min(1, k); // 0.4秒かけて沈む
+      if (k >= 1) {
+        removeCrab(c);
+        if (GOLD_DESPAWN_LINE) notice(GOLD_DESPAWN_LINE, 3200, PRIO.GOLD); // 文案待ちの間は出さない
+      }
+      return;
+    }
+    if (age >= goldLife()) { c.sinking = nowSec(); return; } // 寿命は金カニの巣で伸びる（§3.4）
+    const pulse = 1 + 0.07 * Math.sin(nowSec() * Math.PI * 2 / 0.9); // 脈動（周期0.9秒）
+    c.group.scale.setScalar(c.group.userData.baseScale * pulse);
+    if (age > goldLife() - 2) c.group.visible = Math.floor(nowSec() / 0.15) % 2 === 0; // 残り2秒は0.15秒間隔で点滅
+  });
+  // 金カニバフの終了通知（§2）：文案待ちの間は出さない
+  if (buff && !buff.endNotified && nowSec() >= buff.until) {
+    buff.endNotified = true;
+    if (GOLD_BUFF_END_LINE) notice(GOLD_BUFF_END_LINE, 3200, PRIO.GOLD);
+  }
+
+  if (bossObj && bossObj.bornAt && nowSec() - bossObj.bornAt > 30) {
+    notice('偉いカニは帰りました。損失なし。');
+    if (run) run.bossResult = '逃走';
+    const b = bossObj; removeCrab(b);
+  }
+
+  if (chainTimer > 0) {
+    chainTimer -= rawDt;
+    if (chainTimer <= 0) {
+      chain = 0;
+      chainSeq++; // 連鎖が切れたら集約フローターを締める（§1）
+      if (aggFloater) aggFloater.final = true;
+    }
+  }
+
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    r.life -= rawDt;
+    if (r.life <= 0) { scene.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.dispose(); rings.splice(i, 1); continue; }
+    const k = 1 - r.life / 0.38;
+    r.mesh.scale.setScalar(0.4 + k * chainRadius());
+    r.mesh.material.opacity = 0.85 * (1 - k);
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= rawDt;
+    if (p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); continue; }
+    p.vel.y -= 6.5 * rawDt;
+    p.mesh.position.addScaledVector(p.vel, rawDt);
+    p.mesh.rotation.x += rawDt * 5; p.mesh.rotation.y += rawDt * 4;
+    if (p.mesh.position.y < 0.05) { p.mesh.position.y = 0.05; p.vel.y *= -0.35; }
+  }
+
+  trauma = Math.max(0, trauma - rawDt * 1.6);
+  const sh = trauma * trauma * (settings.shakeWeak ? 0.12 : 0.3);
+  const tt = t / 1000;
+  camera.position.set(
+    camBase.x + (Math.sin(tt * 91.7) + Math.sin(tt * 47.3)) * 0.5 * sh,
+    camBase.y + (Math.cos(tt * 83.1) + Math.sin(tt * 59.9)) * 0.5 * sh,
+    camBase.z
+  );
+  camera.rotation.z = Math.sin(tt * 67.7) * sh * 0.12;
+  camera.lookAt(0, 0.3, -0.5);
+
+  uiTimer -= rawDt;
+  if (uiTimer <= 0) { uiTimer = 0.25; updateUI(); }
+  // ティッカー（§4）：滞在10秒で回転。バナー・専用画面の表示中は回転を止める
+  if (phase === 'run' && !bannerActive() && !eventActive()) { // ティッカーはラン中の浜辺でだけ回す（§5.4）
+    tickerTimer -= rawDt;
+    if (tickerTimer <= 0) { tickerTimer = 10; advanceTicker(); }
+  }
+  updateFloaters();
+  updateBossBar();
+  autoWorkerTick(realAutoDt);
+
+  renderer.render(scene, camera);
+}
+
+// ================= 起動 =================
+async function init() {
+  buildScene();
+  const loaded = await loadGame();
+
+  // 保存状態の表示は、推測ではなく直近の実書込みの結果だけで決める
+  setSaveState('保存：未保存');
+
+  // オフライン収益は廃止（SESSION_SPEC §8）。自動係はラン内でのみ働く
+
+  // 暖簾シートの開閉と、シート内の切り替え
+  const sheet = document.getElementById('sheet');
+  document.getElementById('sheet-open').addEventListener('click', () => openSheet('settle'));
+  document.getElementById('sheet-close').addEventListener('click', () => sheet.classList.add('hidden'));
+  document.querySelectorAll('.sheet-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
+  });
+  document.getElementById('btn-start-run2').addEventListener('click', startRun);
+
+  const vol = document.getElementById('vol');
+  vol.value = Math.round(settings.volume * 100);
+  vol.addEventListener('input', () => { settings.volume = vol.value / 100; saveSettings(); });
+  const muteBtn = document.getElementById('btn-mute');
+  const syncMute = () => { muteBtn.textContent = settings.muted ? '音：オフ' : '音：オン'; };
+  syncMute();
+  muteBtn.addEventListener('click', () => { settings.muted = !settings.muted; saveSettings(); syncMute(); });
+  const shakeBtn = document.getElementById('btn-shake');
+  const syncShake = () => { shakeBtn.textContent = settings.shakeWeak ? '揺れ：弱い' : '揺れ：ふつう'; };
+  syncShake();
+  shakeBtn.addEventListener('click', () => { settings.shakeWeak = !settings.shakeWeak; saveSettings(); syncShake(); });
+  document.getElementById('btn-full').addEventListener('click', () => {
+    const el = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen();
+  });
+  document.getElementById('btn-prestige').addEventListener('click', doPrestige);
+  let wipeArmed = false;
+  document.getElementById('btn-wipe').addEventListener('click', async (ev) => {
+    if (!wipeArmed) { wipeArmed = true; ev.target.textContent = '本当に消しますか？（もう1回押す）'; setTimeout(() => { wipeArmed = false; ev.target.textContent = '記録を全部消す'; }, 3500); return; }
+    await wipeGame();
+    S = defaultState();
+    crabs.slice().forEach(removeCrab);
+    chain = 0; buff = null; feverUntil = 0;
+    run = null; phase = 'settle'; lastSummary = null; pendingAch = [];
+    syncAutoWorker();
+    renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); updateUI();
+    openSheet('settle');
+    notice('記録を消しました。カニたちは何事もなかった顔をしています。');
+  });
+
+  const wrap = document.getElementById('stage-wrap');
+  wrap.addEventListener('pointerdown', onPointerDown);
+
+  // v3.2：フローティング数字のプール、ティッカーのタップ送り、専用画面のタップ消去
+  initFloaters();
+  const feedEl = document.getElementById('feed');
+  feedEl.addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation(); // ティッカー送りはカニのタップにしない
+    tickerTimer = 10;
+    advanceTicker();
+  });
+  document.getElementById('event-screen').addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation();
+    dismissEventScreen();
+  });
+
+  renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); updateUI();
+  // 異常終了（精算前に閉じた）の復旧（§8）：notice 1行だけ出し、ペナルティは足さない
+  if (S.lastRun && S.lastRun.interrupted) {
+    S.lastRun = null;
+    saveGame();
+    setTimeout(() => notice('昨日の営業は精算前に終わりました。', 4200), 600);
+  }
+  openSheet('settle'); // 起動時は精算タブ（初回は開店ボタン）から
+  // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
+  loadCrabModel().then((ok) => {
+    if (ok) { syncAutoWorker(); } // カニは開店と同時に湧き始める（§2.3）。ラン外の浜辺には出さない
+    else notice('カニの3Dモデルが読み込めませんでした。通信環境を変えて開き直してください。', 6000);
+  });
+  // ティッカーの最初の1本は既存の挨拶文（流用）
+  tickerFirstLine = loaded ? 'おかえりなさい。カニ経済はあなたを待っていました。' : 'カニ水産経済研究所へようこそ。まずカニをタップしてください。それが経済です。';
+  tickerTimer = 10;
+  advanceTicker();
+
+  setInterval(saveGame, 5000);
+  window.addEventListener('beforeunload', () => { saveGame(); });
+  window.addEventListener('pagehide', () => { saveGame(); });
+  lastAutoRealT = performance.now(); // 自動収入の積算はループ開始時点から数える
+  requestAnimationFrame(loop);
+}
+document.addEventListener('DOMContentLoaded', init);

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>カニドパ！ ― カニが経済を回すゲーム</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <!-- 浜辺そのものが画面。地色の背景は持たない -->
+  <main id="stage-wrap">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 固定UIは最小限：ドパ残高だけを大きく、その下に中サイズ1行 -->
+    <div id="hud">
+      <div id="hud-dopa-row"><span id="hud-dopa-label">ドパ</span><span id="ui-dopa">0</span></div>
+      <div id="hud-sub"><span id="ui-persec">毎秒 0</span><span id="hud-sep">／</span><span id="ui-mult">×1</span><span id="ui-buff"></span></div>
+    </div>
+
+    <div id="fever-banner" class="hidden"><div id="fever-title">フィーバー会議 開催中</div><div id="fever-sub"></div></div>
+    <div id="notice-board" class="hidden"></div>
+    <!-- v3.2：ボス体力バー（ボス出現中だけ頭上に投影表示する1要素） -->
+    <div id="boss-bar" class="hidden"><span id="boss-name">常務取締役カニ</span><span id="boss-hp-track"><span id="boss-hp-fill"></span></span><span id="boss-time"></span></div>
+    <!-- v3.2：専用画面（ボス撃破・転生の結果だけ） -->
+    <div id="event-screen" class="hidden"><div id="event-title"></div><div id="event-main"></div><div id="event-sub"></div></div>
+    <!-- v3.2：フローティング数字のプール置き場 -->
+    <div id="floaters"></div>
+    <div id="feed"><div id="ticker-line" class="feed-item"></div></div>
+    <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
+
+    <!-- 屋台の暖簾：めくると強化・実績・設定のシートが出る -->
+    <button id="sheet-open" type="button">暖簾の向こう ― 精算・屋台ボード・事務所</button>
+  </main>
+
+  <!-- シート：木目の一枚板に、木札が紐で吊られた1列リスト。高さは内容に合わせて下から開く -->
+  <div id="sheet" class="hidden" role="dialog" aria-label="屋台の奥">
+    <div id="sheet-head">
+      <div id="sheet-title">屋台の奥</div>
+      <button id="sheet-close" type="button">浜辺に戻る</button>
+    </div>
+    <nav id="sheet-tabs" aria-label="シート内切り替え">
+      <button class="sheet-tab active" data-tab="settle" type="button">精算</button>
+      <button class="sheet-tab" data-tab="board" type="button">屋台ボード</button>
+      <button class="sheet-tab" data-tab="ach" type="button">実績</button>
+      <button class="sheet-tab" data-tab="office" type="button">事務所</button>
+    </nav>
+    <div id="sheet-body">
+      <section class="tab-page" id="tab-settle">
+        <!-- セッション版：本日の精算（発生源別の内訳・変換・自己ベスト） -->
+        <div id="settlement"></div>
+      </section>
+      <section class="tab-page hidden" id="tab-board">
+        <!-- v3.2：購入の一拍を見せる購入ストリップ（1個だけ） -->
+        <div id="buy-result" class="hidden"></div>
+        <div id="board-yp" class="board-yp"></div>
+        <div id="board-nodes"></div>
+        <div class="branch-title">配置</div>
+        <div id="placement"></div>
+        <button id="btn-start-run2" class="tag-btn" type="button">開店する</button>
+      </section>
+      <section class="tab-page hidden" id="tab-ach">
+        <div id="achievements"></div>
+      </section>
+      <section class="tab-page hidden" id="tab-office">
+        <div class="tag-row">
+          <button id="btn-prestige" class="tag-btn" type="button">のれん分け（転生）</button>
+          <div class="tag-note" id="prestige-note">のれん分けは準備中です（第2期）</div>
+        </div>
+        <div class="tag-row tag-settings">
+          <button id="btn-mute" class="tag-btn small" type="button">音：オン</button>
+          <label class="vol-label">音量 <input type="range" id="vol" min="0" max="100" value="32"></label>
+          <button id="btn-shake" class="tag-btn small" type="button">揺れ：ふつう</button>
+          <button id="btn-full" class="tag-btn small" type="button">全画面</button>
+        </div>
+        <div class="tag-row">
+          <button id="btn-wipe" class="tag-btn small danger" type="button">記録を全部消す</button>
+          <div class="tag-note" id="save-state">保存：未保存</div>
+        </div>
+        <div class="tag-row">
+          <div class="menu-title">屋台のメニュー</div>
+          <div class="tag-note">カニ汁 300円 ／ 甲羅磨き 500円 ／ 会議場はこちら（参加費は横歩き1回分）／ 本日のおすすめ：何もしていないカニの観察（無料）</div>
+        </div>
+        <div class="tag-row credit-row">
+          <div class="tag-note">カニの3Dモデル："Crab" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0 ／ assets/SOURCE.md に出典と検証結果</div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
