@@ -246,7 +246,8 @@ body.in-run #feed { bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 .sheet-tab.active { background: #fffbee; color: #1d3557; }
 #sheet-body {
-  flex: 0 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  /* SAK-60：全画面ビュー（精算）で本文が短くても下部のボタンが下端に付くよう、残りの高さは本文側が伸びて吸収する。長い本文は overflow-y でスクロールと両立 */
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
 }
 .tab-page.hidden { display: none; }
