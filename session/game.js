@@ -48,17 +48,17 @@ function mulberry32(seed) {
    効果式は移行7種が現行踏襲、新規5種は仕様で定義。価格は §6.3 の Lv 価格式 */
 const NODES = [
   { id: 'power',   branch: 'ハサミの枝', name: 'ハサミの握力',       base: 5,  max: 10, unlock: null,                  desc: 'タップ1回のドパが増える。カニは毎日握力トレーニングをしています。' },
-  { id: 'crit',    branch: 'ハサミの枝', name: '会心のハサミ',       base: 12, max: 10, unlock: { id: 'power', lv: 1 },  desc: 'たまに会心の一撃。カニなりに狙っています。' },
-  { id: 'boss',    branch: 'ハサミの枝', name: '偉いカニ対策班',     base: 30, max: 10, unlock: { id: 'crit', lv: 1 },   desc: 'ボスカニへの効きが良くなる。班員は全員カニです。' },
-  { id: 'radius',  branch: '群れの枝',   name: '爆発の巻き込み範囲', base: 8,  max: 10, unlock: null,                  desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
-  { id: 'auto',    branch: '群れの枝',   name: '自動カニ砲',         base: 20, max: 10, unlock: { id: 'radius', lv: 1 }, desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
-  { id: 'spring',  branch: '群れの枝',   name: 'カニの湧き水',       base: 15, max: 10, unlock: { id: 'auto', lv: 1 },   desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。', place: true },
-  { id: 'prep',    branch: '群れの枝',   name: '開店前の仕込み',     base: 18, max: 5,  unlock: { id: 'spring', lv: 1 }, desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
-  { id: 'fever',   branch: '祭りの枝',   name: '会議の進行係',       base: 10, max: 10, unlock: null,                  desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
-  { id: 'gold',    branch: '祭りの枝',   name: '金カニ目撃情報',     base: 25, max: 10, unlock: { id: 'fever', lv: 1 },  desc: '金カニが出やすくなる。情報源はカニです。' },
-  { id: 'nest',    branch: '祭りの枝',   name: '金カニの巣',         base: 35, max: 5,  unlock: { id: 'gold', lv: 1 },   desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。', place: true },
-  { id: 'hours',   branch: '祭りの枝',   name: '営業時間の延長',     base: 25, max: 5,  unlock: { id: 'fever', lv: 1 },  desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
-  { id: 'regular', branch: '祭りの枝',   name: '常連の注文',         base: 40, max: 5,  unlock: { rank: 5 },            desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
+  { id: 'crit',    branch: 'ハサミの枝', name: '会心のハサミ',       base: 22, max: 10, unlock: { id: 'power', lv: 1 },  desc: 'たまに会心の一撃。カニなりに狙っています。' },
+  { id: 'boss',    branch: 'ハサミの枝', name: '偉いカニ対策班',     base: 54, max: 10, unlock: { id: 'crit', lv: 1 },   desc: 'ボスカニへの効きが良くなる。班員は全員カニです。' },
+  { id: 'radius',  branch: '群れの枝',   name: '爆発の巻き込み範囲', base: 14, max: 10, unlock: null,                  desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
+  { id: 'auto',    branch: '群れの枝',   name: '自動カニ砲',         base: 36, max: 10, unlock: { id: 'radius', lv: 1 }, desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
+  { id: 'spring',  branch: '群れの枝',   name: 'カニの湧き水',       base: 27, max: 10, unlock: { id: 'auto', lv: 1 },   desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。', place: true },
+  { id: 'prep',    branch: '群れの枝',   name: '開店前の仕込み',     base: 32, max: 5,  unlock: { id: 'spring', lv: 1 }, desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
+  { id: 'fever',   branch: '祭りの枝',   name: '会議の進行係',       base: 18, max: 10, unlock: null,                  desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
+  { id: 'gold',    branch: '祭りの枝',   name: '金カニ目撃情報',     base: 45, max: 10, unlock: { id: 'fever', lv: 1 },  desc: '金カニが出やすくなる。情報源はカニです。' },
+  { id: 'nest',    branch: '祭りの枝',   name: '金カニの巣',         base: 63, max: 5,  unlock: { id: 'gold', lv: 1 },   desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。', place: true },
+  { id: 'hours',   branch: '祭りの枝',   name: '営業時間の延長',     base: 45, max: 5,  unlock: { id: 'fever', lv: 1 },  desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
+  { id: 'regular', branch: '祭りの枝',   name: '常連の注文',         base: 72, max: 5,  unlock: { rank: 5 },            desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
 ];
 const NODE_BY_ID = {};
 NODES.forEach((n) => { NODE_BY_ID[n.id] = n; });
@@ -93,7 +93,7 @@ function nodeUnlocked(n) {
   if (n.unlock.rank) return S.rank >= n.unlock.rank;
   return nodeLv(n.unlock.id) >= n.unlock.lv;
 }
-function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.45, nodeLv(n.id))); } // §6.3：単価(Lv) = ceil(解放価格 × 1.45^(Lv-1))
+function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.50, nodeLv(n.id))); } // §6.3：単価(Lv) = ceil(解放価格 × 1.50^(Lv-1))。成長率は SAK-55 で 1.45→1.50 に改訂
 function prestigeMult() { return 1 + S.stones * 0.25; }
 function tapPower() { return (1 + nodeLv('power') * 2) * prestigeMult(); }
 function chainRadius() { return 2.1 + nodeLv('radius') * 0.35; }
@@ -119,7 +119,7 @@ function goldLife() {
 function feverMultBase() { return 3 + nodeLv('fever') * 0.5; }
 function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
 function orderBonusMult() { return 1.5 + 0.1 * nodeLv('regular'); } // 常連の注文（§6.2）
-function orderTarget() { return Math.round(50 * Math.pow(1.30, S.rank - 1)); } // 匹数注文の目標（§2.2）
+function orderTarget() { return Math.round(34 * Math.pow(1.06, S.rank - 1)); } // 匹数注文の目標（§2.2）。基礎値・伸び率は SAK-55 で 50／1.30→34／1.06 に改訂
 
 // ================= 設定（localStorage） =================
 const settings = { volume: 0.32, muted: false, shakeWeak: false };
@@ -1186,7 +1186,7 @@ function endRun() {
   if (bossObj) r.bossResult = '逃走'; // 閉店まで倒せなかった（§3.3。ペナルティなし）
   const total = runTotalDopa();
   const achieved = r.poppedRun >= r.order.target;
-  const ypBase = Math.ceil(Math.sqrt(total)); // 変換式（§4.1：since-reset）
+  const ypBase = Math.ceil(0.85 * Math.sqrt(total)); // 変換式（§4.1：since-reset）。係数は SAK-55 で 1.0→0.85 に改訂
   let ypGain = ypBase, bonus = 0;
   if (achieved) {
     ypGain = Math.ceil(ypBase * orderBonusMult()); // 注文達成ボーナス ×1.5〜（§2.2・§6.2）
@@ -1346,7 +1346,7 @@ function spawnCrab(kind) {
   if (kind === 'gold') crabPlaySnap(crab);
   return crab;
 }
-function bossMaxHp() { return Math.round((18 + Math.floor(S.popped / 50) * 6) * Math.pow(1.15, Math.max(0, S.rank - 3))); } // §3.3：基礎値は現行式、ランクで微増
+function bossMaxHp() { return Math.round((18 + Math.floor(S.popped / 50) * 0.5) * Math.pow(1.05, Math.max(0, S.rank - 3))); } // §3.3：累計処理項の係数とランク倍率は SAK-55 で ×6／1.15→×0.5／1.05 に改訂
 function removeCrab(crab) {
   const A = crab.group.userData.anim;
   if (A) A.mixer.stopAllAction();
@@ -2223,7 +2223,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-53\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-57\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
