@@ -6,8 +6,8 @@
 <title>カニドパ！ ― カニが経済を回すゲーム</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=61">
+<link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=72">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -38,6 +38,9 @@
     <!-- v3.2：フローティング数字のプール置き場 -->
     <div id="floaters"></div>
     <div id="feed"><div id="ticker-line" class="feed-item"></div></div>
+    <!-- タイトル（SAK-72／フェーズ1設計 T0）：開店前の浜辺にだけ出す。ロゴは固定文字入りの絵、案内文は生テキスト -->
+    <div id="title-block" class="hidden"><img id="title-logo" src="assets/parts/P03_title_logo.png" alt="カニドパ！"></div>
+    <div id="title-note" class="hidden"></div>
     <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
 
     <!-- 屋台の暖簾：めくると強化・実績・設定のシートが出る -->
@@ -46,6 +49,8 @@
 
   <!-- シート：木目の一枚板に、木札が紐で吊られた1列リスト。高さは内容に合わせて下から開く -->
   <div id="sheet" class="hidden" role="dialog" aria-label="屋台の奥">
+    <!-- 暖簾の帯（SAK-72）：シートの入口の画材。精算ビュー（帳面紙が全面）では出さない -->
+    <div id="sheet-noren"></div>
     <div id="sheet-head">
       <div id="sheet-title">屋台の奥</div>
       <button id="sheet-close" type="button">浜辺に戻る</button>

@@ -337,7 +337,7 @@ function woodTexture() {
 function sandTexture() {
   const rand = mulberry32(4242);
   const tex = canvasTex(512, 512, (g) => {
-    g.fillStyle = '#e6cf9e'; g.fillRect(0, 0, 512, 512);
+    g.fillStyle = '#eeb774'; g.fillRect(0, 0, 512, 512); // 砂色はパーツ側パレット（P01）に合わせる（SAK-72）
     for (let i = 0; i < 9000; i++) {
       g.fillStyle = rand() < 0.5 ? 'rgba(160,128,78,0.4)' : 'rgba(255,244,214,0.5)';
       g.fillRect(rand() * 512, rand() * 512, 1.6, 1.6);
@@ -379,7 +379,7 @@ function sandTexture() {
 function seaTexture() {
   const rand = mulberry32(99);
   const tex = canvasTex(256, 256, (g) => {
-    g.fillStyle = '#3d7ea6'; g.fillRect(0, 0, 256, 256);
+    g.fillStyle = '#1e87a0'; g.fillRect(0, 0, 256, 256); // 海色はパーツ側パレット（P01）に合わせる（SAK-72）
     for (let i = 0; i < 60; i++) {
       g.strokeStyle = 'rgba(220,240,250,' + (0.05 + rand() * 0.13) + ')';
       g.lineWidth = 1 + rand() * 2;
@@ -492,9 +492,9 @@ function stoneTexture() {
 function skyTexture() {
   return canvasTex(16, 512, (g) => {
     const gr = g.createLinearGradient(0, 0, 0, 512);
-    gr.addColorStop(0, '#6ea8c8');
-    gr.addColorStop(0.45, '#a8cddd');
-    gr.addColorStop(0.78, '#dcead9');
+    gr.addColorStop(0, '#1d4e89');
+    gr.addColorStop(0.45, '#4b90b8');
+    gr.addColorStop(0.78, '#bcd9d2');
     gr.addColorStop(1, '#f7e3ba');
     g.fillStyle = gr; g.fillRect(0, 0, 16, 512);
   });
@@ -937,7 +937,7 @@ function buildScene() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene();
   scene.background = skyTexture();
-  scene.fog = new THREE.Fog(0xdcead9, 36, 85);
+  scene.fog = new THREE.Fog(0xcfe0d8, 36, 85);
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
   camera.position.set(0, 5.6, 10.8);
   camera.lookAt(0, 0.3, -0.5);
@@ -1167,6 +1167,7 @@ function startRun() {
   document.body.classList.remove('sheet-on'); // シートを閉じたので裏側の停止を解く（UI整理 §4.3）
   document.body.classList.add('in-run'); // ティッカー帯を下端16pxへ寄せる（UI整理 §1.4）
   document.getElementById('sheet-open').classList.add('hidden');
+  refreshTitle();
   spawnTimer = 0.3;
   for (let i = 0; i < 4; i++) spawnCrab('normal');
   syncAutoWorker();
@@ -1247,15 +1248,17 @@ function renderSettlement() {
   let html = '';
   // 注文の結果は内訳の最上部（§5.3）
   html += '<div class="settle-order">本日の注文：カニ ' + fmtInt(sm.target) + '匹分 → 実績 ' + fmtInt(sm.poppedRun) + '匹 ／ ' +
-    (sm.achieved ? '<span class="settle-stamp">注文達成</span>' : '未達') + '</div>';
+    (sm.achieved
+      ? '<img class="settle-stamp-img" src="assets/parts/P11_result_approved.png" alt=""><span class="settle-stamp">注文達成</span>'
+      : '<img class="settle-stamp-img" src="assets/parts/P11_result_unmet.png" alt="">未達') + '</div>';
   if (!sm.achieved) html += '<div class="settle-note">あと' + (sm.target - sm.poppedRun) + '匹で注文達成でした。カニは帰りました。</div>';
   if (total <= 0) {
     // 0ドパの日（UI整理 §2.3）：空の内訳は見せず、事務文の行を1行だけ出す。総評も出さない
     html += '<div class="settle-note">本日の処理はありませんでした。</div>';
   } else {
     html += '<div class="settle-verdict">' + verdict + '</div>';
-    // 発生源7行：金額の降順、比率バー付き（§5.1）
-    sm.rows.slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
+    // 発生源の内訳行：金額の降順、比率バー付き（§5.1）。フィーバーは行にせず合計の下の注記に分離する（§5.1・2026-12-08決定）
+    sm.rows.filter((row) => row.id !== 'fever').slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
       const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
       html += '<div class="settle-row"><span class="settle-name">' + row.name + '</span>' +
         '<span class="settle-count">' + row.count + '</span>' +
@@ -1271,9 +1274,14 @@ function renderSettlement() {
   html += '<div class="settle-arrow">↓ 変換</div>';
   html += '<div class="settle-yp">屋台ポイント +' + fmtInt(sm.ypGain) + '</div>';
   if (sm.achieved) html += '<div class="settle-note">注文達成ボーナス込み（基本 ' + fmtInt(sm.ypBase) + ' YP ＋ ボーナス ' + fmtInt(sm.bonus) + ' YP）</div>';
+  // フィーバーは内訳と二重に数えず、重なり分を注記としてだけ見せる（§5.1・2026-12-08決定）
+  const feverRow = sm.rows.find((row) => row.id === 'fever');
+  if (feverRow && feverRow.dopa > 0) {
+    html += '<div class="settle-note">うちフィーバー中に ' + fmtVal(Math.floor(feverRow.dopa)) + 'ドパ（' + feverRow.count + '）。この分は上の内訳に含まれています。</div>';
+  }
   if (sm.best) {
     html += '<div class="settle-best">自己ベスト ' + fmtVal(Math.floor(sm.best.dopa)) + 'ドパ（営業 ' + sm.best.day + '日目）' +
-      (sm.newBest ? ' <span class="settle-stamp">新記録</span>' : '') + '</div>';
+      (sm.newBest ? ' <img class="settle-stamp-img" src="assets/parts/P11_result_approved.png" alt=""><span class="settle-stamp">新記録</span>' : '') + '</div>';
     if (!sm.newBest && sm.nearMiss > 0) html += '<div class="settle-note">自己ベストまであと' + fmtInt(sm.nearMiss) + 'ドパでした。</div>';
   }
   if (sm.ach && sm.ach.length) {
@@ -1309,10 +1317,30 @@ function openSheet(name) {
   // シート表示中は背後のHUD・ティッカーを消し、裏側の操作を止める（UI整理 §2.1・§4.3）
   document.body.classList.add('sheet-on');
   switchSheetTab(name || 'board'); // 開いた時の初期選択は屋台ボード（UI整理 §4.2）
+  refreshTitle();
 }
 function closeSheet() {
   document.getElementById('sheet').classList.add('hidden');
   document.body.classList.remove('sheet-on');
+  refreshTitle();
+}
+/* タイトル（フェーズ1設計 T0）：開店前の浜辺＝シートを閉じていて、ランでも精算でもない時だけ、ロゴと案内文を出す */
+function refreshTitle() {
+  const block = document.getElementById('title-block');
+  if (!block) return;
+  const sheetHidden = document.getElementById('sheet').classList.contains('hidden');
+  const show = sheetHidden && phase !== 'run' && phase !== 'settle';
+  block.classList.toggle('hidden', !show);
+  const note = document.getElementById('title-note');
+  if (note) {
+    let t = '';
+    if (show) {
+      if (S.lastRun && S.lastRun.interrupted) t = '昨日の営業は精算前に終わりました。';
+      else if (S.runCount === 0) t = 'カニをタップ。まずは40秒、営業してみる。';
+    }
+    note.textContent = t;
+    note.classList.toggle('hidden', !t);
+  }
 }
 
 function currentMult() {
@@ -1844,10 +1872,12 @@ function boardCard(n) {
     '<div class="tag-head"><span class="tag-name">' + n.name + '</span><span class="tag-lv2">Lv.' + lv + '</span></div>' +
     '<div class="tag-now">いま ' + eff.label + ' ' + eff.value + '</div>';
   if (maxed) {
+    card.classList.add('tag-max');
     html += '<div class="tag-next">最大 Lv です</div>';
   } else {
     const next = effectParts(n.id, lv + 1);
     const cost = nodeCost(n);
+    if (S.yp < cost) card.classList.add('tag-blocked');
     html += '<div class="tag-next">' + next.label + ' ' + eff.value + ' → ' + next.value + '</div>' +
       '<button type="button" class="tag-buy"' + (S.yp < cost ? ' disabled' : '') + '>' + fmt(cost) + ' YP で購入</button>';
   }
@@ -1868,7 +1898,7 @@ function boardCard(n) {
 /* 解禁まで残り1ステップのロック札だけ、要約札の直前に実名で1枚出す（UI整理 §3.2 の例外） */
 function lockedCard(n) {
   const div = document.createElement('div');
-  div.className = 'tag locked';
+  div.className = 'tag locked tag-unlock-next';
   div.innerHTML = '<span><span class="tag-name">' + n.name + '</span>' +
     '<div class="tag-desc">解禁条件：' + nodeUnlockText(n) + '。カニの人事です。</div></span>';
   return div;
@@ -1897,7 +1927,7 @@ function renderBoard() {
       if (near) box.appendChild(lockedCard(near)); // 枝ごとに最大1枚
       const next = locked[0];
       const sum = document.createElement('div');
-      sum.className = 'tag locked';
+      sum.className = 'tag locked tag-summary';
       sum.innerHTML = '<span><span class="tag-name">まだ見ぬ木札 ' + locked.length + '枚</span>' +
         '<div class="tag-desc">次は『' + next.name + '』（' + nodeUnlockText(next) + '）</div></span>';
       box.appendChild(sum);
@@ -1927,7 +1957,10 @@ function renderPlacement() {
     ['left', 'center', 'right'].forEach((p) => {
       btns += '<button type="button" class="place-btn' + (S.place[pd.id] === p ? ' active' : '') + '" data-place="' + p + '">' + PLACE_LABELS[p] + '</button>';
     });
+    const markerLeft = S.place[pd.id] === 'left' ? 17 : S.place[pd.id] === 'right' ? 83 : 50;
     row.innerHTML = '<div class="place-name">' + pd.name + 'の置き場所</div>' +
+      '<div class="place-map"><img class="place-map-img" src="assets/parts/P15_beach_map.png" alt="浜の見取り図">' +
+      '<img class="place-marker" src="assets/parts/P15_location_marker.png" alt="" style="left:' + markerLeft + '%"></div>' +
       '<div class="place-btns">' + btns + '</div>' +
       '<div class="place-note">' + pd.center + '／' + pd.side + '。変更は無料です。</div>';
     row.querySelectorAll('.place-btn').forEach((b) => {
@@ -2312,7 +2345,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-61\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-72\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
