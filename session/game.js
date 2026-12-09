@@ -294,6 +294,13 @@ function sfxPop(depth) {
   tone(f, 0.09, 'square', 0.7);
   tone(f * 1.5, 0.06, 'triangle', 0.5, 0.015);
 }
+/* POP（湧き）の軽いポップ音（SAK-77・§3.1）：出現の瞬間に短く1つだけ。
+   タップ音（sfxPop、gain 0.7 の square）より控えめに、sine で柔らかく出す。
+   同時発音上限（tone 側の4つ）とジングル中の抑制は既存の枠組みに従う */
+function sfxSpawnPop() {
+  if (performance.now() < jingleUntilMs) return;
+  tone(500 + Math.random() * 120, 0.07, 'sine', 0.3);
+}
 function sfxCrit() { tone(880, 0.12, 'square', 0.9); tone(1320, 0.14, 'square', 0.8, 0.05); }
 function sfxGold() { [660, 880, 1100, 1460].forEach((f, i) => tone(f, 0.12, 'triangle', 0.8, i * 0.06)); }
 function sfxFever() { jingleUntilMs = performance.now() + 500; [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.8, i * 0.07)); }
@@ -537,7 +544,7 @@ function blobShadowTexture() {
    旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は本物のアニメーションと
    二重に動いて嘘になるため全廃した（DESIGN_SPEC 見た目改訂 §2）。
    読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
-const CRAB_BASE_WIDTH = 0.45;   // 通常カニの目標の幅（ワールド単位）。屋台幅3.3の約1/7（仕様上限は屋台幅の1/6=0.55。個体差最大1.2倍でも0.54に収まる）
+const CRAB_BASE_WIDTH = 0.60;   // 通常カニの目標の幅（ワールド単位）。2026-12-09 改訂（SAK-77）：本人の体感（「カニがもっとでかい方が気持ちいい」）を優先し、旧仕様上限＝屋台幅の1/6（0.55）は上書きされた（SESSION_SPEC §3.1）
 // 寸法は直書きせず、ロード時に Box3 で実測してここへ入れる（見た目改訂 §7-1）
 let CRAB_NATIVE_WIDTH = 0.5529; // 初期値は取得時の実測（SOURCE.md）。ロード時に再実測して上書きする
 let CRAB_DIMS = { w: 0.5529, h: 0.1484, d: 0.4723, foot: 0 }; // foot = -min.y（足元の持ち上げ量）
@@ -695,8 +702,8 @@ function makeCrab(kind) {
     pole.position.set(0, CRAB_DIMS.foot + poleH / 2, -0.03); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：スケール0.8〜1.2（色・歩調位相の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
-  const variation = 0.8 + rand() * 0.4;
+  // 個体差：スケール0.85〜1.1（色・歩調位相の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
+  const variation = 0.85 + rand() * 0.25;
   const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
@@ -742,7 +749,7 @@ const LOW_POWER = (() => {
     return cores <= 4 || mem <= 3 || (small && cores <= 6);
   } catch (e) { return false; }
 })();
-const MAX_CRABS = LOW_POWER ? 9 : 13;
+const MAX_CRABS = LOW_POWER ? 14 : 22; // 同居上限（§3.1）。2026-12-09 改訂（SAK-77）：密度を上げてまとめて狩れるようにする（旧 9／13）
 const FIELD_HALF = 4.5; // カニの活動範囲（±）。端で半分切れない内側マージン込み
 const MAX_PARTICLES = LOW_POWER ? 260 : 480;
 let scene, camera, renderer, raycaster, pointerV;
@@ -1132,8 +1139,8 @@ function spawnInterval() {
   const tn = runTNorm();
   let base;
   if (tn < 3) base = 0.9;
-  else if (tn < 20) base = 0.9 - 0.25 * ((tn - 3) / 17);       // 0.9→0.65（緩）
-  else base = 0.65 - 0.20 * Math.min(1, (tn - 20) / 15);      // 0.65→0.45（急）
+  else if (tn < 20) base = 0.50 - 0.14 * ((tn - 3) / 17);      // 0.50→0.36（緩）。2026-12-09 改訂（SAK-77・§2.1）
+  else base = 0.36 - 0.11 * Math.min(1, (tn - 20) / 15);      // 0.36→0.25（急）
   let m = 1;
   const sl = nodeLv('spring');
   if (sl > 0) m *= (S.place.spring === 'center' ? (1 - 0.05 * sl) : (1 - 0.025 * sl)); // 湧き水＋配置（§3.1・§6.5）
@@ -1401,6 +1408,10 @@ function spawnCrab(kind) {
   ensureHitboxMin(crab);
   animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
   crabs.push(crab);
+  // POP演出（SAK-77）：砂の輪と軽いポップ音は出現の瞬間にここで出す。
+  // 拡大バウンスはメインループ側で bornAt からの経過で効かせる
+  spawnPopRing(group.position);
+  sfxSpawnPop();
   // 金カニ出現時は Snap を1回（目撃の合図、§2）
   if (kind === 'gold') crabPlaySnap(crab);
   return crab;
@@ -1442,6 +1453,32 @@ function spawnRing(pos, gold) {
   m.position.set(pos.x, 0.06, pos.z);
   scene.add(m);
   rings.push({ mesh: m, life: 0.38 });
+}
+/* POP（湧き）演出（SAK-77・§3.1）：出現の瞬間だけ出す3点セットのうち、3D側の2つ。
+   拡大バウンス：スケール係数 0.2→1.18（行き過ぎ）→1.0 に約0.28秒で収まる。
+   歩行アニメや金カニの脈動とは競合させず、出現直後だけ baseScale への係数として掛ける
+   （適用はメインループ側。金カニは脈動ブロックで合成する）。
+   砂の輪：足元に輪が広がって消える（約0.35秒）。ジオメトリは全POPで使い回し、
+   マテリアルだけ個々に持つ（透明度を輪ごとに変えるため）。 */
+const POP_DUR = 0.28;
+function popScaleF(c) {
+  const age = nowSec() - (c.bornAt || 0);
+  if (age <= 0) return 0.2;
+  if (age >= POP_DUR) return 1;
+  if (age < 0.15) { const k = age / 0.15; return 0.2 + 0.98 * (1 - (1 - k) * (1 - k)); }
+  const k = (age - 0.15) / (POP_DUR - 0.15);
+  return 1.18 - 0.18 * (k * k * (3 - 2 * k));
+}
+let popRings = [];
+const popRingGeo = new THREE.RingGeometry(0.8, 1.0, 32);
+function spawnPopRing(pos) {
+  const m = new THREE.Mesh(popRingGeo,
+    new THREE.MeshBasicMaterial({ color: 0xdcc08a, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(pos.x, 0.05, pos.z);
+  m.userData.noHit = true;
+  scene.add(m);
+  popRings.push({ mesh: m, life: 0.35 });
 }
 function addTrauma(v) {
   trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
@@ -2137,7 +2174,7 @@ function pickCrab(clientX, clientY) {
     const sy = (-v.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - px, sy - py);
     // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する。
-    // 広さはカニの実幅（ワールド単位）から決める（通常0.45→約110px、ボスは実寸に応じて広く）。
+    // 広さはカニの実幅（ワールド単位）から決める（通常0.60→約147px、ボスは実寸に応じて広く。幅は SAK-77 で 0.45→0.60 に改訂）。
     // UI整理 §1.6の下限（画面幅の12%）も候補に入れ、一番大きいものを採る
     const worldW = CRAB_NATIVE_WIDTH * (c.group.userData.baseScale || 0.8);
     const threshold = Math.max(105, 245 * worldW, rect.width * 0.12);
@@ -2329,6 +2366,13 @@ function loop(t) {
       c.group.position.z = THREE.MathUtils.clamp(c.group.position.z, -2.6, 2.2);
       pickCrabTarget(c);
     }
+    // POPバウンス（SAK-77）：出現直後だけ baseScale への係数として掛ける。
+    // 係数が1に戻った個体は popDone にして以降触らない。金カニは脈動ブロック側で合成する
+    if (c.kind !== 'gold' && !c.popDone) {
+      const pf = popScaleF(c);
+      c.group.scale.setScalar(c.group.userData.baseScale * pf);
+      if (pf === 1) c.popDone = true;
+    }
   });
 
   // 検品用オーバーレイ（?debug=1 のみ）：Snap発火数とアニメ状態の内訳を数で出す
@@ -2349,7 +2393,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-76\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-77\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
@@ -2396,7 +2440,7 @@ function loop(t) {
     }
     if (age >= goldLife()) { c.sinking = nowSec(); return; } // 寿命は金カニの巣で伸びる（§3.4）
     const pulse = 1 + 0.07 * Math.sin(nowSec() * Math.PI * 2 / 0.9); // 脈動（周期0.9秒）
-    c.group.scale.setScalar(c.group.userData.baseScale * pulse);
+    c.group.scale.setScalar(c.group.userData.baseScale * pulse * popScaleF(c)); // POPバウンス（SAK-77）も合成する
     if (age > goldLife() - 2) c.group.visible = Math.floor(nowSec() / 0.15) % 2 === 0; // 残り2秒は0.15秒間隔で点滅
   });
   // 金カニバフの終了通知（§2）：文案待ちの間は出さない
@@ -2427,6 +2471,16 @@ function loop(t) {
     const k = 1 - r.life / 0.38;
     r.mesh.scale.setScalar(0.4 + k * chainRadius());
     r.mesh.material.opacity = 0.85 * (1 - k);
+  }
+
+  // POPの砂の輪（SAK-77）：足元で広がって消える。ジオメトリは共有なので破棄しない
+  for (let i = popRings.length - 1; i >= 0; i--) {
+    const r = popRings[i];
+    r.life -= rawDt;
+    if (r.life <= 0) { scene.remove(r.mesh); r.mesh.material.dispose(); popRings.splice(i, 1); continue; }
+    const k = 1 - r.life / 0.35;
+    r.mesh.scale.setScalar(0.25 + k * 0.45);
+    r.mesh.material.opacity = 0.75 * (1 - k);
   }
 
   for (let i = particles.length - 1; i >= 0; i--) {
