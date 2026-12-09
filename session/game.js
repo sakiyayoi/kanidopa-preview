@@ -711,7 +711,7 @@ function makeCrab(kind) {
 }
 /* 検品用カウンタ（SAK-50再検品）：?debug=1 の時だけループ内で画面に表示する。
    静止画の目視では判定が割れる項目（Snap発火・向き）を数で裏付けるための計測。 */
-const kdStats = { snaps: 0 };
+const kdStats = { snaps: 0, pops: 0 };
 const KD_DEBUG = new URLSearchParams(location.search).has('debug');
 let kdDebugEl = null, kdDebugT = 0;
 /* Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない。
@@ -1455,12 +1455,14 @@ function spawnRing(pos, gold) {
   rings.push({ mesh: m, life: 0.38 });
 }
 /* POP（湧き）演出（SAK-77・§3.1）：出現の瞬間だけ出す3点セットのうち、3D側の2つ。
-   拡大バウンス：スケール係数 0.2→1.18（行き過ぎ）→1.0 に約0.28秒で収まる。
+   拡大バウンス：スケール係数 0.2→1.18（行き過ぎ）→1.0 に約0.38秒で収まる
+   （SAK-79：0.28秒→0.38秒。短すぎて目に残らなかったため）。
    歩行アニメや金カニの脈動とは競合させず、出現直後だけ baseScale への係数として掛ける
    （適用はメインループ側。金カニは脈動ブロックで合成する）。
-   砂の輪：足元に輪が広がって消える（約0.35秒）。ジオメトリは全POPで使い回し、
-   マテリアルだけ個々に持つ（透明度を輪ごとに変えるため）。 */
-const POP_DUR = 0.28;
+   砂の輪：足元に輪が広がって消える（約0.5秒）。ジオメトリは全POPで使い回し、
+   マテリアルだけ個々に持つ（透明度を輪ごとに変えるため）。
+   色は SAK-79 で砂色（0xdcc08a）から白寄りの泡色へ変更：砂地と同系色で埋もれていたため。 */
+const POP_DUR = 0.38;
 function popScaleF(c) {
   const age = nowSec() - (c.bornAt || 0);
   if (age <= 0) return 0.2;
@@ -1473,12 +1475,13 @@ let popRings = [];
 const popRingGeo = new THREE.RingGeometry(0.8, 1.0, 32);
 function spawnPopRing(pos) {
   const m = new THREE.Mesh(popRingGeo,
-    new THREE.MeshBasicMaterial({ color: 0xdcc08a, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
   m.rotation.x = -Math.PI / 2;
   m.position.set(pos.x, 0.05, pos.z);
   m.userData.noHit = true;
   scene.add(m);
-  popRings.push({ mesh: m, life: 0.35 });
+  popRings.push({ mesh: m, life: 0.5 });
+  kdStats.pops++; // 検品用カウンタ（?debug=1 で画面表示。SAK-79）
 }
 function addTrauma(v) {
   trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
@@ -2393,11 +2396,11 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-77\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build SAK-79\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
-        '\nsnaps: ' + kdStats.snaps + '\ncrabs: ' + crabs.length +
+        '\nsnaps: ' + kdStats.snaps + '\npops: ' + kdStats.pops + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
@@ -2478,9 +2481,9 @@ function loop(t) {
     const r = popRings[i];
     r.life -= rawDt;
     if (r.life <= 0) { scene.remove(r.mesh); r.mesh.material.dispose(); popRings.splice(i, 1); continue; }
-    const k = 1 - r.life / 0.35;
-    r.mesh.scale.setScalar(0.25 + k * 0.45);
-    r.mesh.material.opacity = 0.75 * (1 - k);
+    const k = 1 - r.life / 0.5;
+    r.mesh.scale.setScalar(0.25 + k * 0.60);
+    r.mesh.material.opacity = 0.9 * (1 - k);
   }
 
   for (let i = particles.length - 1; i >= 0; i--) {
