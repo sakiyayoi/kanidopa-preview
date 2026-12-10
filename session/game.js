@@ -941,7 +941,7 @@ function makeCrab(kind, opts) {
 }
 /* 検品用カウンタ（SAK-50再検品）：?debug=1 の時だけループ内で画面に表示する。
    静止画の目視では判定が割れる項目（Snap発火・向き）を数で裏付けるための計測。 */
-const kdStats = { snaps: 0, pops: 0 };
+const kdStats = { snaps: 0, pops: 0, groups: 0, refills: 0 };
 const KD_DEBUG = new URLSearchParams(location.search).has('debug');
 let kdDebugEl = null, kdDebugT = 0;
 /* Snap を1回だけ鳴らす（§2）。再生中は状態クリップへ戻さない。
@@ -1342,7 +1342,6 @@ let chain = 0;
 let chainTimer = 0;
 let feverUntil = 0;
 let buff = null;
-let spawnTimer = 0;
 let bossObj = null;
 
 function nowSec() { return performance.now() / 1000; }
@@ -1365,21 +1364,138 @@ function runPhaseName() {
   if (tn < 35) return 'second'; // 営業・後半
   return 'last';                // ラストオーダー
 }
-function spawnInterval() {
+/* ================= スポーンディレクター（SAK-82 §3.2・I-4） =================
+   湧きは「1匹ずつの間隔」ではなく 群れ＋最低キープ数＋補充チェック で決める。
+   補充チェックは 4.2秒間隔（全段階共通。SAK-85 で 0.5秒から再設計）。
+   チェック時点で同居数が最低キープを下回っていたら 1群れだけ 補充する
+   （不足分を全て埋めるのではない。不足が群れサイズ未満なら端数の小群れ。
+   SAK-85 の再シミュレーション前提＝SAK-86 A1 で定義を固定）。
+   群れの個体は湧き地点から 60ms ずつずらして順に出現させる（§3.2・SAK-81）。
+   旧モデル（SAK-77 の間隔カーブで1匹ずつ湧かせる方式）は本チケットで置き換えた */
+const REFILL_BASE = 4.2;           // 補充チェック間隔（秒。全段階共通。§3.2）
+const REFILL_FLOOR = 2.1;          // 湧き水による短縮の下限（秒。§3.2）
+const REFILL_FLOOR_HOUJOU = 1.68;  // 本日のおすすめ「豊漁」の日の下限（§3.2）
+const OPEN_KEEP = 6;               // 開店（0〜3秒）の最低キープ（全段階共通。§3.2）
+const GROUP_STAGGER_MS = 60;       // 群れPOPのずらし（ミリ秒。§3.2）
+let refillTimer = 0;               // 次の補充チェックまでの残り秒
+let pendingSpawns = [];            // 60msずらしで出現待ちの個体キュー { at, kind, speciesId, point }
+let mixedGroupsLeft = 0;           // このランで許す2種混合の群れの残り回数（§3.1。startRun で初期化）
+
+/* 湧き地点（§3.2）：浜の複数地点。群れごとに1地点を選び、個体はその近傍から出る */
+const SPAWN_POINTS = [
+  { x: -3.4, z: -2.2 }, { x: 0, z: -2.5 }, { x: 3.4, z: -2.2 },
+];
+function pickSpawnPoint() { return SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)]; }
+
+/* 最低キープ（§3.2）：開店（正規化0〜3秒）は全段階共通で6。
+   開店前の仕込み（prep）所持時は、開店から Lv×1秒間（最大5秒）だけ後半値で先行させる。
+   前半／後半はラン進行（正規化40秒）の 20秒 で切り替える。
+   低負荷モードでは min(表の値, 12) に丸める（上限14との矛盾の解消。§3.2・§8統一記録6） */
+function keepTarget() {
+  if (!run) return OPEN_KEEP;
+  const def = stageDef(S.scale);
   const tn = runTNorm();
-  let base;
-  if (tn < 3) base = 0.9;
-  else if (tn < 20) base = 0.50 - 0.14 * ((tn - 3) / 17);      // 0.50→0.36（緩）。2026-12-09 改訂（SAK-77・§2.1）
-  else base = 0.36 - 0.11 * Math.min(1, (tn - 20) / 15);      // 0.36→0.25（急）
-  let m = 1;
+  let keep;
+  if (tn < 3) {
+    keep = OPEN_KEEP;
+    if (nodeLv('prep') > 0 && run.t < Math.min(5, nodeLv('prep') * 1)) keep = def.keep[1];
+  } else if (tn < 20) keep = def.keep[0];
+  else keep = def.keep[1];
+  if (LOW_POWER) keep = Math.min(keep, 12);
+  return keep;
+}
+/* 増殖軸の完成判定（R2・§3.7）：同軸の全ノード Lv.1+ で群れサイズ +1匹（常時）。
+   軸とノードの対応づけ（ノードボード再設計）は I-8。ここでは現行の群れの枝
+   （radius／auto／spring／prep の4ノード）で暫定判定する */
+function axisCompleteGrow() {
+  return ['radius', 'auto', 'spring', 'prep'].every((id) => nodeLv(id) >= 1);
+}
+/* 群れサイズ（§3.2）：規模段階の表 ＋ 群れの呼び水（lure）+1匹／Lv ＋ 増殖軸完成 +1匹 */
+function groupSize() {
+  const def = stageDef(S.scale);
+  let n = def.group[0] + Math.floor(Math.random() * (def.group[1] - def.group[0] + 1));
+  n += nodeLv('lure');
+  if (axisCompleteGrow()) n += 1;
+  return n;
+}
+/* 補充チェック間隔（§3.2）：基礎 4.2秒。カニの湧き水（spring）で ×(1 − 0.05×Lv)、
+   配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒
+   （湧き水 Lv10 でちょうど下限に到達する設計）。
+   本日のおすすめ「豊漁」の日はさらに ×0.8 で下限は 1.68秒。
+   おすすめ自体の抽選は未実装のため、run.daily が立つまでは豊漁は発動しない（フックのみ） */
+function refillInterval() {
+  let iv = REFILL_BASE;
   const sl = nodeLv('spring');
-  if (sl > 0) m *= (S.place.spring === 'center' ? (1 - 0.05 * sl) : (1 - 0.025 * sl)); // 湧き水＋配置（§3.1・§6.5）
-  if (run && run.t < 5 && nodeLv('prep') > 0) m *= (1 - 0.1 * nodeLv('prep'));          // 開店前の仕込み（§3.1）
-  return base * m;
+  if (sl > 0) iv *= 1 - (S.place.spring === 'center' ? 0.05 : 0.025) * sl;
+  const houjou = !!(run && run.daily === 'houjou');
+  if (houjou) iv *= 0.8;
+  return Math.max(iv, houjou ? REFILL_FLOOR_HOUJOU : REFILL_FLOOR);
+}
+/* 補充が生きているか（§3.2）：ラストオーダーでは補充チェックを止める。
+   呼び込みの声（beckon）所持時は、ラストオーダー中も後半値までの補充を続ける */
+function refillActive() {
+  if (runPhaseName() !== 'last') return true;
+  return nodeLv('beckon') >= 1;
+}
+/* 群れを1つ編成して出現キューへ積む（§3.1・§3.2）。
+   群れは原則として同種で組む。1ランに数回だけ2種混合の群れを混ぜる。
+   金カニは群れの個体ごとに出現率で判定する（§3.8）。
+   opts.count＝匹数の指定（開店群れ・端数の小群れ用）、opts.speciesList＝先頭個体の種類指定
+   （新種の初登場予約。§3.6）。戻り値はキューへ積んだ個体数（同居上限で打ち切る） */
+function spawnGroup(opts) {
+  const o = opts || {};
+  const room = MAX_CRABS - crabs.length - pendingSpawns.length;
+  if (room <= 0) return 0;
+  const want = Math.max(0, Math.min(o.count != null ? o.count : groupSize(), room));
+  if (want === 0) return 0;
+  const list = o.speciesList || null;
+  const baseSpecies = (list && list[0]) || o.speciesId || pickSpeciesId();
+  const mixed = !list && !o.speciesId && mixedGroupsLeft > 0 && Math.random() < 0.3;
+  const altSpecies = mixed ? pickSpeciesId() : null;
+  if (mixed && altSpecies && altSpecies !== baseSpecies) mixedGroupsLeft--;
+  const point = pickSpawnPoint();
+  const t0 = performance.now();
+  for (let i = 0; i < want; i++) {
+    const kind = Math.random() < goldChance() ? 'gold' : 'normal';
+    let speciesId;
+    if (kind === 'normal') {
+      if (list && list[i]) speciesId = list[i];
+      else if (mixed && altSpecies && i >= Math.ceil(want / 2)) speciesId = altSpecies;
+      else speciesId = baseSpecies;
+    }
+    pendingSpawns.push({
+      at: t0 + i * GROUP_STAGGER_MS, kind, speciesId,
+      point: { x: point.x + (Math.random() * 1.2 - 0.6), z: point.z + Math.random() * 0.5 },
+    });
+  }
+  kdStats.groups++;
+  return want;
+}
+/* 出現キューの消化：時刻が来た個体から順に実体化する。
+   同居上限は spawnCrab 側でも二重に守る */
+function flushPendingSpawns() {
+  if (!pendingSpawns.length) return;
+  const t = performance.now();
+  while (pendingSpawns.length && pendingSpawns[0].at <= t) {
+    const p = pendingSpawns.shift();
+    const spawned = spawnCrab(p.kind, { speciesId: p.speciesId, point: p.point });
+    // 金カニ出現notice：既存の目撃情報セリフを流用する（§2・§4）
+    if (p.kind === 'gold' && spawned && run) { run.srcCount.goldSeen++; notice(GOLD_SPOTTED_LINE, 3200, PRIO.GOLD); }
+  }
+}
+/* 補充チェック（§3.2）：同居数（出現待ちを含む）が最低キープを下回っていたら 1群れだけ。
+   不足が1群れ分を超える場合は、次のチェックで続けて補充する */
+function refillCheck() {
+  kdStats.refills++;
+  const alive = crabs.length + pendingSpawns.length;
+  const keep = keepTarget();
+  if (alive >= keep) return;
+  spawnGroup({ count: Math.min(groupSize(), keep - alive) });
 }
 function freshRunState() {
   return {
     t: 0, dur: runDuration(), day: 0, rankAtStart: S.rank,
+    daily: null, // 本日のおすすめ（§3.8。抽選は未実装。'houjou' が立てば豊漁として補充間隔に効く）
     order: { type: 'count', target: 0 }, // 第1期は匹数注文のみ（§9。既知の弱点として仕様に明記済み）
     poppedRun: 0, maxChain: 0,
     /* 永続値の仮加算（§3.10）：累計ドパ・累計収穫数・図鑑の記録はラン中はここに積み、
@@ -1408,11 +1524,16 @@ function startRun() {
   document.body.classList.add('in-run'); // ティッカー帯を下端16pxへ寄せる（UI整理 §1.4）
   document.getElementById('sheet-open').classList.add('hidden');
   refreshTitle();
-  spawnTimer = 0.3;
-  // 新種の初登場予約（§3.6）：規模が上がった次のランでは、新しい種類を必ず最初の湧きに混ぜる
+  // スポーンディレクターの初期化（§3.2）：出現キューと混合群れの残り回数をリセットし、
+  // 初回の補充チェックは1間隔後に置く（開店群れは下で即時に編成する）
+  pendingSpawns = [];
+  refillTimer = refillInterval();
+  mixedGroupsLeft = 2 + Math.floor(Math.random() * 2); // 2種混合の群れは1ランに数回だけ（§3.1）
+  // 開店群れ（§3.2・§3.6）：最低キープ（開店6／仕込み時は後半値）まで一気に満ちる。
+  // 新種の初登場予約は最初の群れに混ぜる
   const reserve = (S.newSpeciesReserve || []).slice();
   S.newSpeciesReserve = [];
-  for (let i = 0; i < 4; i++) spawnCrab('normal', reserve[i] ? { speciesId: reserve[i] } : null);
+  spawnGroup({ count: keepTarget(), speciesList: reserve });
   syncAutoWorker();
   notice('営業 ' + run.day + '日目、開店です。本日の注文：カニ ' + fmtInt(run.order.target) + '匹分。', 3600);
   updateMilestoneBoard(true);
@@ -1429,6 +1550,7 @@ const SRC_DEFS = [
 ];
 function endRun() {
   if (!run) return;
+  pendingSpawns = []; // 出現待ちの個体はランを跨がない（§3.2）
   const r = run;
   if (bossObj) r.bossResult = '逃走'; // 閉店まで倒せなかった（§3.3。ペナルティなし）
   const total = runTotalDopa();
@@ -1635,9 +1757,11 @@ function spawnCrab(kind, opts) {
   if (!group) return null; // モデル未着の間は出さない
   // スポーンはステージ全域に散らす（端に集めて中央を空にしない）。端で切れない内側マージンを取る
   const fromLeft = Math.random() < 0.5;
+  // 群れ湧き（§3.2）の個体は湧き地点の近傍から出す。それ以外は従来どおりステージ全域に散らす
   const startX = kind === 'boss' ? (fromLeft ? -FIELD_HALF : FIELD_HALF)
-    : (Math.random() * 2 - 1) * FIELD_HALF;
-  group.position.set(startX, 0, kind === 'boss' ? -1 : -2.6 + Math.random() * 4.8);
+    : (o3.point ? o3.point.x : (Math.random() * 2 - 1) * FIELD_HALF);
+  const startZ = kind === 'boss' ? -1 : (o3.point ? o3.point.z : -2.6 + Math.random() * 4.8);
+  group.position.set(startX, 0, startZ);
   group.rotation.y = (Math.random() - 0.5) * 0.3; // カニは正面を向いたまま横歩きする
   scene.add(group);
   const variation = group.userData.variation || 1;
@@ -2603,8 +2727,8 @@ function loop(t) {
     }
   }
 
-  /* ランの進行（SESSION_SPEC §2）：タイマ満了のみで終了。スポーンはフェーズで漸減し、
-     ラストオーダーでは新規スポーンを止める。ボスはランク3以上で営業・後半の頭に1回来店（§3.3） */
+  /* ランの進行（SESSION_SPEC §2）：タイマ満了のみで終了。湧きはスポーンディレクター
+     （§3.2）が群れ＋補充チェックで回す。ボスはランク3以上で営業・後半の頭に1回来店（§3.3） */
   if (phase === 'run' && run) {
     run.t += rawDt;
     if (S.rank >= 3 && !run.bossSpawned && runTNorm() >= 20) {
@@ -2618,14 +2742,15 @@ function loop(t) {
     }
     if (run.t >= run.dur) {
       endRun();
-    } else if (runPhaseName() !== 'last') {
-      spawnTimer -= rawDt;
-      if (spawnTimer <= 0) {
-        spawnTimer = spawnInterval() * (0.85 + Math.random() * 0.3);
-        const kind = Math.random() < goldChance() ? 'gold' : 'normal';
-        const spawned = spawnCrab(kind);
-        // 金カニ出現notice：既存の目撃情報セリフを流用する（§2・§4）
-        if (kind === 'gold' && spawned) { run.srcCount.goldSeen++; notice(GOLD_SPOTTED_LINE, 3200, PRIO.GOLD); }
+    } else {
+      // スポーンディレクター（§3.2）：60msずらしの出現キューを消化し、
+      // 補充チェック間隔ごとに、最低キープを割っていたら1群れだけ補充する。
+      // ラストオーダーは補充停止（呼び込みの声 所持時は後半値まで続く。refillActive）
+      flushPendingSpawns();
+      refillTimer -= rawDt;
+      if (refillTimer <= 0) {
+        refillTimer = refillInterval();
+        if (refillActive()) refillCheck();
       }
     }
   }
@@ -2735,7 +2860,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build I-2/I-3\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-4\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nmoney: ' + Math.floor(S.money) + ' / scale: ' + S.scale + ' (' + stageDef(S.scale).name + ')' +
@@ -2743,6 +2868,7 @@ function loop(t) {
         '\ntapDmg: ' + fmtVal(tapDamage()) + ' / chain: ' + chain +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
         '\nsnaps: ' + kdStats.snaps + '\npops: ' + kdStats.pops + '\ncrabs: ' + crabs.length +
+        '\nrefill: next ' + refillTimer.toFixed(1) + 's / int ' + refillInterval().toFixed(1) + 's / keep ' + (phase === 'run' ? keepTarget() : '-') + ' / pend ' + pendingSpawns.length + ' / groups ' + kdStats.groups + ' / checks ' + kdStats.refills +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0: ' + (c0.species ? c0.species.id : '?') + '/' + (c0.tier ? c0.tier.id : '?') +
           ' hp ' + Math.max(0, Math.ceil(c0.hp)) + '/' + c0.maxHp + ' val ' + Math.floor(c0.value || 0) +
