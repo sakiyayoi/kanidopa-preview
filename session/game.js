@@ -2723,9 +2723,9 @@ function updateBossBar() {
   document.getElementById('boss-hp-fill').style.width =
     Math.max(0, Math.min(100, (barTarget.hp / barTarget.maxHp) * 100)) + '%';
   if (barTarget.boss) {
-    document.getElementById('boss-name').textContent = '常務取締役カニ';
-    document.getElementById('boss-time').textContent =
-      'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (barTarget.bornAt || nowSec())))) + ' 秒';
+    // ボスも共有バーの流儀で 種類名＋残HP数字（§3.3・§4.2）。制限時間は閉店まで（§3.8）なので残り時間は出さない
+    document.getElementById('boss-name').textContent = barTarget.species.name;
+    document.getElementById('boss-time').textContent = 'HP ' + Math.max(0, Math.ceil(barTarget.hp)) + ' / ' + barTarget.maxHp;
   } else {
     document.getElementById('boss-name').textContent = barTarget.species.name + '（' + barTarget.tier.name + '）';
     document.getElementById('boss-time').textContent = 'HP ' + Math.max(0, Math.ceil(barTarget.hp)) + ' / ' + barTarget.maxHp;
@@ -2776,10 +2776,12 @@ function loop(t) {
   }
 
   /* ランの進行（SESSION_SPEC §2）：タイマ満了のみで終了。湧きはスポーンディレクター
-     （§3.2）が群れ＋補充チェックで回す。ボスはランク3以上で営業・後半の頭に1回来店（§3.3） */
+     （§3.2）が群れ＋補充チェックで回す。ボスはランク3以上で開始20秒時点に1体だけ来店し、
+     制限時間は閉店まで（§3.8）。20秒は絶対時刻（延長分は営業・後半に足されるため、
+     正規化時刻では来店が遅れる。§1.3） */
   if (phase === 'run' && run) {
     run.t += rawDt;
-    if (S.rank >= 3 && !run.bossSpawned && runTNorm() >= 20) {
+    if (S.rank >= 3 && !run.bossSpawned && run.t >= 20) {
       run.bossSpawned = true;
       bossObj = spawnCrab('boss');
       if (bossObj) {
@@ -2908,7 +2910,7 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build I-5\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-6\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -2971,11 +2973,8 @@ function loop(t) {
     if (GOLD_BUFF_END_LINE) notice(GOLD_BUFF_END_LINE, 3200, PRIO.GOLD);
   }
 
-  if (bossObj && bossObj.bornAt && nowSec() - bossObj.bornAt > 30) {
-    notice('偉いカニは帰りました。損失なし。');
-    if (run) run.bossResult = '逃走';
-    const b = bossObj; removeCrab(b);
-  }
+  /* ボスの制限時間は閉店まで（§3.8）。旧・30秒制限は廃止した。
+     閉店まで倒せなかった場合は endRun 側で「逃走」として結果札に残る（ペナルティなし） */
 
   if (chainTimer > 0) {
     chainTimer -= rawDt;
