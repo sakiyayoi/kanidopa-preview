@@ -180,10 +180,17 @@ function dexDiscoveredCount() {
   if (!S || !S.dex) return 0;
   return Object.keys(S.dex).filter((k) => S.dex[k].found).length;
 }
-/* 図鑑ボーナス倍率（§3.5）：単価は通常+1%／R2収集軸完成+1.5%／図鑑の棚+2%（重なれば大きい方）。
-   軸完成（R2）の判定は I-8。ここでは棚の分までを実装する */
+/* 収集軸の完成判定（R2・§3.7）：収集軸の全ノード Lv.1+ で図鑑ボーナスの単価が +1.5% になる。
+   収集軸は 目利きの目（appraise）／新種の気配（newsign）／偉いカニ対策班（boss）／図鑑の棚（shelf）。
+   appraise／newsign／shelf の購入UIは I-8 のため、それまでは boss 単独では完成しない */
+function axisCompleteCollect() {
+  return ['appraise', 'newsign', 'boss', 'shelf'].every((id) => nodeLv(id) >= 1);
+}
+/* 図鑑ボーナス倍率（§3.5）：単価は通常+1%／R2収集軸完成+1.5%／図鑑の棚+2%（重なれば大きい方） */
 function dexBonusMult() {
-  const per = nodeLv('shelf') >= 1 ? 0.02 : 0.01;
+  let per = 0.01;
+  if (axisCompleteCollect()) per = 0.015;
+  if (nodeLv('shelf') >= 1) per = 0.02;
   return 1 + per * dexDiscoveredCount();
 }
 function speciesHarvestCount(speciesId) {
@@ -256,12 +263,17 @@ function chainRadiusFor(crab) {
   if (crab && nodeLv('spring') >= 1 && S.place.spring !== 'center' && crab.side === S.place.spring) r += 0.3;
   return r;
 }
-function critChance() { return Math.min(0.05 + nodeLv('crit') * 0.03, 0.5); }
+function critChance() {
+  let c = Math.min(0.05 + nodeLv('crit') * 0.03, 0.5);
+  if (run && run.daily === 'kaishin') c = Math.min(c * 2, 1); // 本日のおすすめ「会心日和」：会心率 ×2（§3.8）
+  return c;
+}
 function critMult() { return 5; }
 function autoDamagePerSec() { return nodeLv('auto') * tapDamage() * 0.35; } // 自動DPS（§3.3）
 function goldChance() {
   let c = 0.02 + nodeLv('gold') * 0.008;
   if (nodeLv('nest') >= 1 && S.place.nest !== 'center') c += 0.004; // 配置（§3.7）：両端は出現率 +0.4%
+  if (run && run.daily === 'kani') c += 0.02; // 本日のおすすめ「金カニ日和」：出現率 +2%（§3.8）
   return c;
 }
 function goldLife() {
@@ -271,10 +283,35 @@ function goldLife() {
 }
 function feverMultBase() { return 3 + nodeLv('fever') * 0.5; }
 function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
-const FEVER_CHAIN_NEED = 20; // フィーバー発動の連鎖数（§3.3。SAK-85 で 25→20。会議日和の日は15：おすすめ実装時に分岐）
+/* フィーバー発動の連鎖数（§3.3。SAK-85 で 25→20）。
+   本日のおすすめ「会議日和」の日は 15（§3.8。I-5 で接続） */
+function feverChainNeed() { return (run && run.daily === 'kaigi') ? 15 : 20; }
 function orderBonusMult() { return Math.min(1.5 + 0.1 * nodeLv('regular'), 2.1); } // 注文ボーナス（§2.2。効率軸完成 +0.1 は I-8）
 /* 匹数注文の目標（§3.8・SAK-85）：段階基礎値（26／49／94／153／225）＋ (ランク−1) */
 function orderTarget() { return [26, 49, 94, 153, 225][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); }
+
+/* 本日のおすすめ（§3.8。I-5）：ランごとに1つ、4種から抽選する。
+   同じ種類は2連続まで（直近2回が同種なら、その種類を候補から外す）。
+   履歴は S.recoHist（§5.1）に残す。効果の接続先：
+   会心日和＝会心率×2（critChance）／金カニ日和＝金カニ出現率+2%（goldChance）／
+   会議日和＝フィーバー必要連鎖15（feverChainNeed）／豊漁＝補充間隔×0.8（refillInterval） */
+const DAILY_TYPES = [
+  { id: 'kaishin', name: '会心日和', effect: '会心率 ×2' },
+  { id: 'kani',    name: '金カニ日和', effect: '金カニ出現率 +2%' },
+  { id: 'kaigi',   name: '会議日和', effect: 'フィーバー必要連鎖 20 → 15' },
+  { id: 'houjou',  name: '豊漁', effect: '補充チェック間隔 ×0.8' },
+];
+const DAILY_BY_ID = {};
+DAILY_TYPES.forEach((d) => { DAILY_BY_ID[d.id] = d; });
+function drawDaily() {
+  const hist = S.recoHist || [];
+  let pool = DAILY_TYPES.map((d) => d.id);
+  const n = hist.length;
+  if (n >= 2 && hist[n - 1] === hist[n - 2]) pool = pool.filter((id) => id !== hist[n - 1]);
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  S.recoHist = hist.concat(pick).slice(-8);
+  return pick;
+}
 
 // ================= 設定（localStorage） =================
 const settings = { volume: 0.32, muted: false, shakeWeak: false };
@@ -1422,7 +1459,7 @@ function groupSize() {
    配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒
    （湧き水 Lv10 でちょうど下限に到達する設計）。
    本日のおすすめ「豊漁」の日はさらに ×0.8 で下限は 1.68秒。
-   おすすめ自体の抽選は未実装のため、run.daily が立つまでは豊漁は発動しない（フックのみ） */
+   おすすめの抽選は startRun の drawDaily（§3.8。I-5 で実装） */
 function refillInterval() {
   let iv = REFILL_BASE;
   const sl = nodeLv('spring');
@@ -1495,7 +1532,7 @@ function refillCheck() {
 function freshRunState() {
   return {
     t: 0, dur: runDuration(), day: 0, rankAtStart: S.rank,
-    daily: null, // 本日のおすすめ（§3.8。抽選は未実装。'houjou' が立てば豊漁として補充間隔に効く）
+    daily: null, // 本日のおすすめ（§3.8）。startRun で drawDaily が1つ引く
     order: { type: 'count', target: 0 }, // 第1期は匹数注文のみ（§9。既知の弱点として仕様に明記済み）
     poppedRun: 0, maxChain: 0,
     /* 永続値の仮加算（§3.10）：累計ドパ・累計収穫数・図鑑の記録はラン中はここに積み、
@@ -1512,6 +1549,7 @@ function startRun() {
   S.runCount++;
   run.day = S.runCount;
   run.order.target = orderTarget();
+  run.daily = drawDaily(); // 本日のおすすめ（§3.8）：ランごとに1つ。効果は各式へ接続済み
   // ラン開始時の初期化（§2.3）
   S.dopa = 0;
   chain = 0; chainTimer = 0; feverUntil = 0; buff = null;
@@ -1535,7 +1573,9 @@ function startRun() {
   S.newSpeciesReserve = [];
   spawnGroup({ count: keepTarget(), speciesList: reserve });
   syncAutoWorker();
-  notice('営業 ' + run.day + '日目、開店です。本日の注文：カニ ' + fmtInt(run.order.target) + '匹分。', 3600);
+  const dailyDef = DAILY_BY_ID[run.daily];
+  notice('営業 ' + run.day + '日目、開店です。本日の注文：カニ ' + fmtInt(run.order.target) + '匹分。' +
+    (dailyDef ? '本日のおすすめ：' + dailyDef.name + '（' + dailyDef.effect + '）。' : ''), 4200);
   updateMilestoneBoard(true);
   updateUI(); saveGame();
 }
@@ -2189,7 +2229,15 @@ function harvestCrab(crab, source, depth) {
     if (chain > run.maxChain) run.maxChain = chain;
     if (isFever() && gain > 0) run.src.fever += gain;
     if (wasBoss) {
-      run.src.boss += gain;
+      /* ボス報酬も §3.3 の倍率群を通した額なので、金カニバフの増分は通常収穫と
+         同じく金カニ行へ帰属させる（§3.3・§3.4）。増分は S.dopa 側へ移し、
+         runTotalDopa（S.dopa ＋ ボス行）の合計が変わらないようにする */
+      let b = gain;
+      if (buff && nowSec() < buff.until && b > 0) {
+        const inc = b * (1 - 1 / buff.mult);
+        run.src.gold += inc; S.dopa += inc; b -= inc;
+      }
+      run.src.boss += b;
       run.bossResult = '撃破';
     } else {
       S.dopa += gain;
@@ -2244,10 +2292,10 @@ function harvestCrab(crab, source, depth) {
   }
 
   // フィーバー予告：発動1つ手前の連鎖の瞬間だけスロー＋ズーム（1回のフィーバーにつき1回、§2）
-  if (chain === FEVER_CHAIN_NEED - 1 && !isFever()) {
+  if (chain === feverChainNeed() - 1 && !isFever()) {
     slowUntil = nowSec() + (LOW_POWER ? 0.2 : 0.3);
   }
-  if (chain >= FEVER_CHAIN_NEED && !isFever()) {
+  if (chain >= feverChainNeed() && !isFever()) {
     feverUntil = nowSec() + feverDuration();
     S.feverCount = (S.feverCount || 0) + 1;
     if (run) run.srcCount.feverRuns++;
@@ -2860,8 +2908,9 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build I-4\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-5\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
+        '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
         '\nmoney: ' + Math.floor(S.money) + ' / scale: ' + S.scale + ' (' + stageDef(S.scale).name + ')' +
         '\ntotalHarvest: ' + S.totalHarvest + ' / dex: ' + dexDiscoveredCount() + '/20' +
