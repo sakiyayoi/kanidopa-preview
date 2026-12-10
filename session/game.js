@@ -44,8 +44,9 @@ function mulberry32(seed) {
 }
 
 // ================= 状態 =================
-/* 屋台ボードのノード（SESSION_SPEC §6.2）：移行7種＋新規5種。
-   効果式は移行7種が現行踏襲、新規5種は仕様で定義。価格は §6.3 の Lv 価格式 */
+/* 屋台ボードのノード（SAK-82 §3.7）：現行12ノード分の定義。
+   価格 base は YP建て解放価格で、円単価は nodeCost が ×100 して出す（§2.3）。
+   新規6ノードの定義・効果は I-8（セーブIDだけ ALL_NODE_IDS で先行確定） */
 const NODES = [
   { id: 'power',   branch: 'ハサミの枝', name: 'ハサミの握力',       base: 5,  max: 10, unlock: null,                  desc: 'タップ1回のドパが増える。カニは毎日握力トレーニングをしています。' },
   { id: 'crit',    branch: 'ハサミの枝', name: '会心のハサミ',       base: 22, max: 10, unlock: { id: 'power', lv: 1 },  desc: 'たまに会心の一撃。カニなりに狙っています。' },
@@ -63,27 +64,172 @@ const NODES = [
 const NODE_BY_ID = {};
 NODES.forEach((n) => { NODE_BY_ID[n.id] = n; });
 const BRANCHES = ['ハサミの枝', '群れの枝', '祭りの枝'];
+/* 全18ノードのセーブID（SAK-82 §5.1。I-2 で確定）。
+   現行12ノードに加え、新規6ノード（beckon＝呼び込みの声／lure＝群れの呼び水／
+   powder＝連鎖火薬／appraise＝目利きの目／newsign＝新種の気配／shelf＝図鑑の棚）は
+   セーブ上の器だけをここで持ち、定義・効果・購入UIは I-8（ノードボード）で実装する */
+const ALL_NODE_IDS = ['power', 'radius', 'crit', 'auto', 'boss', 'spring', 'prep', 'fever', 'gold', 'nest', 'hours', 'regular',
+  'beckon', 'lure', 'powder', 'appraise', 'newsign', 'shelf'];
+
+/* ================= コアモデル（SAK-82 §3.1・§3.6。I-3） =================
+   種類×大きさ×規模段階のデータ定義と、個体HP・個体価値の確定式。
+   大原則「硬さ＝値段」：通常種・通常の大きさでは基礎価値＝基礎HP */
+const SPECIES = [
+  { id: 'hime',     name: 'ヒメガニ',     hp: 1,  tint: 0xffe3b3, size: 0.7,  speed: 1.35, stage: 1 },
+  { id: 'aka',      name: 'アカガニ',     hp: 2,  tint: 0xffffff, size: 1.0,  speed: 1.0,  stage: 1 },
+  { id: 'mikan',    name: 'ミカンガニ',   hp: 4,  tint: 0xf2a65a, size: 1.0,  speed: 1.0,  stage: 2 },
+  { id: 'beni',     name: 'ベニガニ',     hp: 6,  tint: 0xd96b4f, size: 1.05, speed: 0.85, stage: 3 },
+  { id: 'numa',     name: 'ヌマガニ',     hp: 9,  tint: 0xb8543f, size: 1.1,  speed: 0.7,  stage: 4 },
+  { id: 'murasaki', name: 'ムラサキガニ', hp: 13, tint: 0x9c4a5a, size: 1.15, speed: 0.7,  stage: 5 },
+];
+const SPECIES_BY_ID = {};
+SPECIES.forEach((s) => { SPECIES_BY_ID[s.id] = s; });
+const GOLD_DEF = { id: 'gold', name: '金カニ', hp: 3, tint: 0xffc23d, size: 1.0, speed: 1.0, stage: 1 };
+const BOSS_DEF = { id: 'boss', name: '偉いカニ', hp: 0, tint: 0xa03a2c, size: 1.0, speed: 0.5, stage: 1 };
+/* 種類の出現ミックス（規模段階ごとの重み％。§3.1 確定値） */
+const SPECIES_MIX = {
+  1: { hime: 55, aka: 45 },
+  2: { hime: 40, aka: 38, mikan: 22 },
+  3: { hime: 30, aka: 30, mikan: 20, beni: 20 },
+  4: { hime: 22, aka: 24, mikan: 16, beni: 18, numa: 20 },
+  5: { hime: 15, aka: 18, mikan: 13, beni: 16, numa: 20, murasaki: 18 },
+};
+/* 大きさ段階（§3.1）：価値倍率がHP倍率を少し上回るのは意図的 */
+const SIZE_TIERS = [
+  { id: 'normal', name: '',       scale: 1.0, hpMult: 1,  valMult: 1 },
+  { id: 'big',    name: '大',     scale: 1.4, hpMult: 4,  valMult: 5 },
+  { id: 'huge',   name: '特大',   scale: 1.8, hpMult: 10, valMult: 13 },
+];
+const TIER_BY_ID = {};
+SIZE_TIERS.forEach((t) => { TIER_BY_ID[t.id] = t; });
+/* 規模段階（§3.6）：解放条件は累計収穫数。転生でも消えない（決定3）。
+   group／keep は §3.2 の群れサイズと最低キープ（I-4 のスポーンディレクターが使う） */
+const SCALE_STAGES = [
+  { name: '浜の片隅',     threshold: 0,     mult: 1.0, group: [3, 5],  keep: [8, 12] },
+  { name: '小さな養殖場', threshold: 240,   mult: 1.6, group: [4, 6],  keep: [10, 14] },
+  { name: '養殖場',       threshold: 1100,  mult: 2.5, group: [5, 8],  keep: [12, 16] },
+  { name: '大きな養殖場', threshold: 4600,  mult: 3.8, group: [5, 8],  keep: [14, 18] },
+  { name: 'カニ水産',     threshold: 14000, mult: 5.5, group: [6, 10], keep: [16, 20] },
+];
+const PRICE_COEF = 1.0; // 値段係数（§2.5：経済の唯一の調整ノブ。初期値1.0、調整幅0.8〜2.0）
+function scaleStageFor(totalHarvest) {
+  let st = 1;
+  SCALE_STAGES.forEach((s, i) => { if (totalHarvest >= s.threshold) st = i + 1; });
+  return st;
+}
+function stageDef(stage) { return SCALE_STAGES[Math.max(1, Math.min(5, stage || 1)) - 1]; }
+/* 大きさ段階の出現率（§3.1）：大は段階2で5%・以降+5%ずつ、特大は段階4で3%・段階5で6%。
+   目利きの目（appraise）の加算と R1 相乗「目利きの勘」もここに含める */
+function sizeRates() {
+  const stage = S ? S.scale : 1;
+  let big = stage >= 2 ? 0.05 * (stage - 1) : 0;
+  let huge = stage >= 5 ? 0.06 : stage >= 4 ? 0.03 : 0;
+  big += 0.02 * nodeLv('appraise');
+  huge += 0.01 * nodeLv('appraise');
+  if (nodeLv('appraise') >= 1 && nodeLv('newsign') >= 1) huge += 0.01; // R1 目利きの勘
+  return { big, huge };
+}
+function rollSizeTier() {
+  const r = sizeRates();
+  const x = Math.random();
+  if (x < r.huge) return TIER_BY_ID.huge;
+  if (x < r.huge + r.big) return TIER_BY_ID.big;
+  return TIER_BY_ID.normal;
+}
+/* 種類を引く（§3.1 ミックス）。新種の気配（newsign）所持時は、未発見エントリーに
+   該当する種類のウェイトを ×(1＋Lv) する（§3.7） */
+function pickSpeciesId() {
+  const mix = SPECIES_MIX[S.scale] || SPECIES_MIX[1];
+  const signLv = nodeLv('newsign');
+  let total = 0;
+  const weights = Object.keys(mix).map((id) => {
+    let w = mix[id];
+    if (signLv > 0 && S.dex && S.dex[id + ':normal'] && !S.dex[id + ':normal'].found) w *= (1 + signLv);
+    total += w;
+    return { id, w };
+  });
+  let x = Math.random() * total;
+  for (const e of weights) { x -= e.w; if (x <= 0) return e.id; }
+  return weights[weights.length - 1].id;
+}
+/* 個体HP・個体価値・甲幅の確定式（§3.1）。
+   甲幅：基準スケール1.0＝12cm、段階倍率と個体差を掛けた実数 */
+function crabStats(speciesId, tierId, stage, variation) {
+  const sp = SPECIES_BY_ID[speciesId];
+  const tier = TIER_BY_ID[tierId] || TIER_BY_ID.normal;
+  const mult = stageDef(stage).mult;
+  return {
+    hp: Math.round(sp.hp * mult * tier.hpMult),
+    value: sp.hp * mult * tier.valMult * PRICE_COEF,
+    cm: Math.round(12 * tier.scale * (variation || 1) * 10) / 10,
+  };
+}
+/* 図鑑（§3.5・§5.1）：エントリーは 種類×大きさ18 ＋ 金 ＋ ボス ＝ 20 */
+function dexKey(speciesId, tierId) {
+  if (speciesId === 'gold' || speciesId === 'boss') return speciesId;
+  return speciesId + ':' + (tierId || 'normal');
+}
+function defaultDex() {
+  const dex = {};
+  SPECIES.forEach((sp) => { SIZE_TIERS.forEach((t) => { dex[dexKey(sp.id, t.id)] = { found: false, count: 0, maxCm: 0 }; }); });
+  dex.gold = { found: false, count: 0, maxCm: 0 };
+  dex.boss = { found: false, count: 0, maxCm: 0 };
+  return dex;
+}
+function dexDiscoveredCount() {
+  if (!S || !S.dex) return 0;
+  return Object.keys(S.dex).filter((k) => S.dex[k].found).length;
+}
+/* 図鑑ボーナス倍率（§3.5）：単価は通常+1%／R2収集軸完成+1.5%／図鑑の棚+2%（重なれば大きい方）。
+   軸完成（R2）の判定は I-8。ここでは棚の分までを実装する */
+function dexBonusMult() {
+  const per = nodeLv('shelf') >= 1 ? 0.02 : 0.01;
+  return 1 + per * dexDiscoveredCount();
+}
+function speciesHarvestCount(speciesId) {
+  if (!S || !S.dex) return 0;
+  return SIZE_TIERS.reduce((sum, t) => sum + ((S.dex[dexKey(speciesId, t.id)] || {}).count || 0), 0);
+}
+/* 目利き倍率（§3.3）：その種類の累計収穫100匹到達で 1.1 */
+function mekiMult(speciesId) { return speciesHarvestCount(speciesId) >= 100 ? 1.1 : 1.0; }
+/* 賑わい倍率（§3.3・R3）：全ノード購入総Lv 10ごとに +1%（最大 +10%） */
+function nigiwaiMult() {
+  if (!S) return 1;
+  const totalLv = ALL_NODE_IDS.reduce((sum, id) => sum + (S.board[id] || 0), 0);
+  return 1 + Math.min(0.10, 0.01 * Math.floor(totalLv / 10));
+}
+
 let S = null;
 function defaultBoard() {
-  return { power: 0, radius: 0, crit: 0, auto: 0, fever: 0, gold: 0, boss: 0, spring: 0, nest: 0, hours: 0, prep: 0, regular: 0 };
+  const b = {};
+  ALL_NODE_IDS.forEach((id) => { b[id] = 0; });
+  return b;
 }
 function defaultState() {
   return {
-    v: 2,
-    yp: 0,            // 屋台ポイント（永続通貨、§4）
+    v: 3,
+    money: 0,         // 円残高（永続通貨。表示名「出荷額」、残高ラベル「お金」。§2.1）
     board: defaultBoard(),
-    place: { spring: 'center', nest: 'center' }, // 配置（§6.5）：'left'|'center'|'right'
-    rank: 1,          // 祭りランク（注文達成でだけ +1、§2.2）
+    place: { spring: 'center', nest: 'center' }, // 配置（§3.7）：'left'|'center'|'right'
+    placeUnlocked: { spring: false, nest: false }, // 配置の解放状態（のれん分け後も残る。§5.1）
+    rank: 1,          // 祭りランク（注文達成でだけ +1、§3.8）
     runCount: 0,      // 営業日数
-    dopa: 0,          // ラン内ドパ（ラン開始で0。精算を通らない稼ぎは持ち帰れない、§8）
-    totalDopa: 0,
-    popped: 0,
+    dopa: 0,          // ラン内ドパ（ラン開始で0。精算を通らない稼ぎは持ち帰れない、§3.10）
+    totalDopa: 0,     // 累計ドパ（転生石の算定基礎。精算で確定する）
+    totalHarvest: 0,  // 累計収穫数（規模段階の解放条件。精算で確定する）
+    scale: 1,         // 規模段階（1〜5。§3.6）
+    dex: defaultDex(), // 図鑑（§3.5・§5.1）
     stones: 0,
     ach: {},
     feverCount: 0,    // フィーバー累計回数（ティッカーの状態ゲート用）
     lastBossWinAt: 0, // 直近のボス撃破時刻（ティッカーの状態ゲート用）
-    best: null,       // ラン内ドパの自己ベスト {dopa, day}（§5.2）
-    lastRun: null,    // 異常終了の復旧用（§8）：ラン中は {interrupted:true, day}、精算済みは {settled:true,...}
+    best: null,       // ラン内ドパの自己ベスト {dopa, day}
+    lastRun: null,    // 異常終了の復旧用（§3.10）：ラン中は {interrupted:true, day}、精算済みは {settled:true,...}
+    orderHist: [],    // 注文の直近履歴（同種3連続の禁止判定用。§5.1）
+    recoHist: [],     // 本日のおすすめの直近履歴（§5.1）
+    dexUnseen: [],    // 図鑑の未閲覧の発見（§5.1）
+    newSpeciesReserve: [], // 新種の初登場を次のランの1群れ目に混ぜる予約（§3.6・§5.1）
+    flags: {},        // 表示済みフラグ（初回の遊び方・移行の案内。§5.1）
     lastSeen: Date.now(),
   };
 }
@@ -93,33 +239,42 @@ function nodeUnlocked(n) {
   if (n.unlock.rank) return S.rank >= n.unlock.rank;
   return nodeLv(n.unlock.id) >= n.unlock.lv;
 }
-function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.50, nodeLv(n.id))); } // §6.3：単価(Lv) = ceil(解放価格 × 1.50^(Lv-1))。成長率は SAK-55 で 1.45→1.50 に改訂
-function prestigeMult() { return 1 + S.stones * 0.25; }
-function tapPower() { return (1 + nodeLv('power') * 2) * prestigeMult(); }
-function chainRadius() { return 2.1 + nodeLv('radius') * 0.35; }
+/* 単価（円）：YP建て単価 ceil(解放価格 × 1.50^(Lv-1)) を切り上げてから ×100 する（§3.7・§2.3） */
+function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.50, nodeLv(n.id))) * 100; }
+function prestigeMult() { return 1 + S.stones * 0.25; } // 永久倍率（価値側。§3.9）
+function fireMult() { return 1 + S.stones * 0.25; }     // 火力倍率（§3.3・§3.9。SAK-87：転生石を火力にも効かせる）
+function tapDamage() { return (1 + nodeLv('power') * 2) * fireMult(); } // タップダメージ（§3.3）
+function explosionDamage() { return tapDamage() * (1 + 0.25 * nodeLv('powder')); } // 爆発ダメージ（§3.3。連鎖火薬は I-8 まで Lv0）
+function chainRadius() {
+  let r = 2.1 + nodeLv('radius') * 0.35;
+  if (nodeLv('spring') >= 1 && nodeLv('radius') >= 1) r += 0.20; // R1 結び目相乗「満ち潮」（§3.7）
+  return r;
+}
 function chainRadiusFor(crab) {
   let r = chainRadius();
-  // 配置（§6.5）：湧き水を左右に置くと、その側に湧いたカニの連鎖半径 +0.3
+  // 配置（§3.7）：湧き水を左右に置くと、その側に湧いたカニの連鎖半径 +0.3
   if (crab && nodeLv('spring') >= 1 && S.place.spring !== 'center' && crab.side === S.place.spring) r += 0.3;
   return r;
 }
 function critChance() { return Math.min(0.05 + nodeLv('crit') * 0.03, 0.5); }
 function critMult() { return 5; }
-function autoPerSec() { return nodeLv('auto') * tapPower() * 0.35; }
+function autoDamagePerSec() { return nodeLv('auto') * tapDamage() * 0.35; } // 自動DPS（§3.3）
 function goldChance() {
   let c = 0.02 + nodeLv('gold') * 0.008;
-  if (nodeLv('nest') >= 1 && S.place.nest !== 'center') c += 0.004; // 配置（§6.5）：両端は出現率 +0.4%
+  if (nodeLv('nest') >= 1 && S.place.nest !== 'center') c += 0.004; // 配置（§3.7）：両端は出現率 +0.4%
   return c;
 }
 function goldLife() {
   let life = 13;
-  if (nodeLv('nest') >= 1) life += (S.place.nest === 'center' ? 1.5 : 0.75) * nodeLv('nest'); // 配置（§6.5）：中央は素直、両端は半分
+  if (nodeLv('nest') >= 1) life += (S.place.nest === 'center' ? 1.5 : 0.75) * nodeLv('nest'); // 配置（§3.7）：中央は素直、両端は半分
   return life;
 }
 function feverMultBase() { return 3 + nodeLv('fever') * 0.5; }
 function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
-function orderBonusMult() { return 1.5 + 0.1 * nodeLv('regular'); } // 常連の注文（§6.2）
-function orderTarget() { return Math.round(34 * Math.pow(1.06, S.rank - 1)); } // 匹数注文の目標（§2.2）。基礎値・伸び率は SAK-55 で 50／1.30→34／1.06 に改訂
+const FEVER_CHAIN_NEED = 20; // フィーバー発動の連鎖数（§3.3。SAK-85 で 25→20。会議日和の日は15：おすすめ実装時に分岐）
+function orderBonusMult() { return Math.min(1.5 + 0.1 * nodeLv('regular'), 2.1); } // 注文ボーナス（§2.2。効率軸完成 +0.1 は I-8）
+/* 匹数注文の目標（§3.8・SAK-85）：段階基礎値（26／49／94／153／225）＋ (ランク−1) */
+function orderTarget() { return [26, 49, 94, 153, 225][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); }
 
 // ================= 設定（localStorage） =================
 const settings = { volume: 0.32, muted: false, shakeWeak: false };
@@ -137,8 +292,11 @@ function saveSettings() {
    v3の方針：保存は localStorage への同期書き込みを正とする（書いた瞬間に成否が分かり、
    読み戻し照合まで同期で完結する）。IndexedDBは補助ミラーで、表示の根拠にはしない。
    保存は変更のたびに即時（タップ報酬・購入・転生）＋定期＋終了時に行う。 */
-const SAVE_KEY = 'kanidopa-session-save-v2'; // セッション版専用キー（常駐版と混ざらない）
+const SAVE_KEY = 'kanidopa-session-save-v3'; // セッション版専用キー v3（SAK-82 §5）
+const V2_SAVE_KEY = 'kanidopa-session-save-v2';
+const V2_BACKUP_KEY = 'kanidopa-session-save-v2-backup'; // 移行時に v2 を1世代だけ残す退路（§5.2）
 const LEGACY_SAVE_KEYS = ['kanidopa-save-v3', 'kanidopa-save']; // 常駐版キー（移行時の読み取り専用）
+let migrationKind = null; // 直近の起動で移行が起きたら 'v2'／'legacy'（移行の案内 notice 用）
 let saveHealthy = null; // 直近の保存結果（true/false）。表示はこれと実書込み結果だけで決める
 function setSaveState(t) {
   const el = document.getElementById('save-state');
@@ -197,32 +355,86 @@ function readIdbSave() {
     } catch (e) { resolve(null); }
   });
 }
-function migrateLegacySave(data) {
-  // SESSION_SPEC §8 の移行式：ノードLv = 現行 upg のLvそのまま、YP = ceil(sqrt(総ドパ))、
-  // 転生石・実績・累計は現行値そのまま、ランク = 1、営業日数 = 0、自己ベスト = なし
+/* v2 → v3 移行（SAK-82 §5.2・確定値）。純関数：同じ入力からは同じ v3 が返る。
+   - 円残高 ＝ v2 の YP残高 × 100
+   - ノードLv：12ノードはそのまま。新規6ノードは Lv 0・未解放で追加
+   - totalHarvest ＝ v2 の累計処理数（popped）。規模段階は解放条件から逆算
+   - 図鑑の初期値：ヒメガニ（通常）とアカガニ（通常）の2件だけ発見済み。
+     累計・最大サイズは 0 から（過去分の種類別内訳は復元できないため捏造しない） */
+function migrateV2toV3(data) {
   const st = defaultState();
-  if (data.upg) ['power', 'radius', 'crit', 'auto', 'fever', 'gold', 'boss'].forEach((k) => { st.board[k] = data.upg[k] || 0; });
+  st.money = (data.yp || 0) * 100;
+  if (data.board) ALL_NODE_IDS.forEach((id) => { st.board[id] = data.board[id] || 0; });
+  if (data.place) st.place = Object.assign(st.place, data.place);
+  st.placeUnlocked = { spring: (st.board.spring || 0) >= 1, nest: (st.board.nest || 0) >= 1 };
+  st.rank = data.rank || 1;
+  st.runCount = data.runCount || 0;
   st.totalDopa = data.totalDopa || 0;
-  st.yp = Math.ceil(Math.sqrt(st.totalDopa));
-  st.popped = data.popped || 0;
+  st.totalHarvest = data.popped || 0;
+  st.scale = scaleStageFor(st.totalHarvest);
   st.stones = data.stones || 0;
   st.ach = data.ach || {};
   st.feverCount = data.feverCount || 0;
   st.lastBossWinAt = data.lastBossWinAt || 0;
+  st.best = data.best || null;
+  st.lastRun = data.lastRun || null;
+  st.dex['hime:normal'].found = true;
+  st.dex['aka:normal'].found = true;
+  st.flags.migratedFromV2 = true;
+  return st;
+}
+function migrateLegacySave(data) {
+  // 常駐版（v1）からの移行：ノードLv = 現行 upg のLvそのまま、
+  // YP = ceil(sqrt(総ドパ)) を旧式で求め、円残高はその ×100（§5.2 の換算関係）
+  const st = defaultState();
+  if (data.upg) ['power', 'radius', 'crit', 'auto', 'fever', 'gold', 'boss'].forEach((k) => { st.board[k] = data.upg[k] || 0; });
+  st.totalDopa = data.totalDopa || 0;
+  st.money = Math.ceil(Math.sqrt(st.totalDopa)) * 100;
+  st.totalHarvest = data.popped || 0;
+  st.scale = scaleStageFor(st.totalHarvest);
+  st.stones = data.stones || 0;
+  st.ach = data.ach || {};
+  st.feverCount = data.feverCount || 0;
+  st.lastBossWinAt = data.lastBossWinAt || 0;
+  st.placeUnlocked = { spring: (st.board.spring || 0) >= 1, nest: (st.board.nest || 0) >= 1 };
+  st.flags.migratedFromLegacy = true;
   return st;
 }
 function adoptState(data) {
   S = Object.assign(defaultState(), data);
   S.board = Object.assign(defaultBoard(), data.board || {});
   S.place = Object.assign({ spring: 'center', nest: 'center' }, data.place || {});
+  S.placeUnlocked = Object.assign({ spring: false, nest: false }, data.placeUnlocked || {});
+  const dex = defaultDex();
+  if (data.dex) Object.keys(dex).forEach((k) => { if (data.dex[k]) dex[k] = Object.assign(dex[k], data.dex[k]); });
+  S.dex = dex;
+  if (typeof S.totalHarvest !== 'number') S.totalHarvest = data.popped || 0; // 旧形データの保険
+  if (typeof S.scale !== 'number') S.scale = scaleStageFor(S.totalHarvest);
 }
+/* 読み込みの優先順（§5.2）：v3 → v2 からの移行 → v1（常駐版）からの移行 → IndexedDB ミラー。
+   v3 が存在する限り移行は走らないため、移行は冪等（二重変換しない） */
 async function loadGame() {
   let data = null;
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) data = JSON.parse(raw);
   } catch (e) { data = null; }
-  if (data && data.v === 2) { adoptState(data); return true; }
+  if (data && data.v === 3) { adoptState(data); return true; }
+  // v2 からの移行：v2 の内容は上書きせず、バックアップキーへ1世代残してから v3 を書く
+  let v2raw = null, v2data = null;
+  try {
+    v2raw = localStorage.getItem(V2_SAVE_KEY);
+    if (v2raw) { const parsed = JSON.parse(v2raw); if (parsed && parsed.v === 2) v2data = parsed; }
+  } catch (e) { v2data = null; }
+  if (v2data) {
+    try {
+      if (!localStorage.getItem(V2_BACKUP_KEY)) localStorage.setItem(V2_BACKUP_KEY, v2raw);
+    } catch (e) { /* バックアップが書けなくても移行自体は続ける */ }
+    S = migrateV2toV3(v2data);
+    migrationKind = 'v2';
+    saveGame(); // v3 キーへ書く（v2 キーはそのまま残す）
+    return true;
+  }
   /* 常駐版セーブからの移行（セッション側の初回起動時のみ）。
      常駐版のキーは読み取りだけにし、書き換えない */
   data = null;
@@ -234,16 +446,22 @@ async function loadGame() {
   }
   if (data) {
     S = migrateLegacySave(data);
+    migrationKind = 'legacy';
     saveGame(); // 移行結果はセッション側キーへだけ書く
     return true;
   }
   data = await readIdbSave(); // 最後に補助ミラー（セッション専用DB）
-  if (data && data.v === 2) { adoptState(data); return true; }
+  if (data && data.v === 3) { adoptState(data); return true; }
+  if (data && data.v === 2) { S = migrateV2toV3(data); migrationKind = 'v2'; saveGame(); return true; }
   S = defaultState();
   return false;
 }
 function wipeGame() {
-  try { localStorage.removeItem(SAVE_KEY); } catch (e) {} // セッション側キーだけ消す（常駐版は触らない）
+  /* 全消去の範囲（§5.2）：v3・v2・バックアップ・IndexedDB ミラーの全て。
+     v2 だけ残すと次回起動で移行が再実行され、消した記録が復活するため */
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+  try { localStorage.removeItem(V2_SAVE_KEY); } catch (e) {}
+  try { localStorage.removeItem(V2_BACKUP_KEY); } catch (e) {}
   try {
     if (window.indexedDB) {
       const req = indexedDB.open('kanidopa-3d-session', 1);
@@ -598,31 +816,36 @@ function animSet(group, name, opts) {
   A.current = name;
 }
 let crabSeedCounter = Math.floor(Math.random() * 100000);
-function makeCrab(kind) {
+function makeCrab(kind, opts) {
   if (!crabProto) return null;
+  const o2 = opts || {};
   const seed = ++crabSeedCounter * 7919 + (kind === 'boss' ? 131 : kind === 'gold' ? 57 : kind === 'auto' ? 31 : 0);
   const rand = mulberry32(seed);
   const isGold = kind === 'gold';
   const isBoss = kind === 'boss';
   const isAuto = kind === 'auto';
+  /* 種類と大きさ段階（SAK-82 §3.1・I-3）：色乗算は種類の色、スケールは
+     種類の大きさ目安 × 段階倍率 × 個体差で決まる。金カニとボスは専用指定が優先。
+     自動係は固定色で「働き手」と分かるようにする */
+  const speciesDef = o2.species || null;
+  const tierDef = o2.tier || TIER_BY_ID.normal;
   const group = new THREE.Group();
   const model = crabProto.clone(true);
   model.rotation.y = CRAB_YAW;
   // 足元が y=0 に来るよう持ち上げる（実測オフセット。新モデルは原点が足元なので実質0）
   model.position.y = CRAB_DIMS.foot;
   /* 個体差の色（見た目改訂 §1）：色乗算は Crab_Red にだけ掛ける。Crab_Cream／Crab_Dark／Eye は
-     全個体で固定する。v3.1の emissive 混ぜは新モデルでは色を光らせて質感を安くするので廃止。
-     パレットは仕様の6種をそのまま使う（自己判断で弱めない）。
-     金カニとボスは専用指定が優先（§7-5・§7-6）。自動係は固定色で「働き手」と分かるようにする。 */
-  const CRAB_TINTS = [0xffffff, 0xffe3b3, 0xf2a65a, 0xd96b4f, 0xb8543f, 0x9c4a5a];
+     全個体で固定する。v3.1の emissive 混ぜは新モデルでは色を光らせて質感を安くするので廃止。 */
   const redTint = new THREE.Color(
-    isGold ? 0xffc23d : isBoss ? 0xa03a2c : isAuto ? 0xf2a65a : CRAB_TINTS[Math.floor(rand() * CRAB_TINTS.length)]
+    isGold ? GOLD_DEF.tint : isBoss ? BOSS_DEF.tint : isAuto ? 0xf2a65a : (speciesDef ? speciesDef.tint : 0xffffff)
   );
+  const redMats = []; // 甲羅のくすみ（§3.3：残HPの段階表示）で色を差し替えるために保持する
   model.traverse((o) => {
     if (o.isMesh) {
       o.material = o.material.clone();
       if (o.material.name === 'Crab_Red') {
         o.material.color.copy(redTint);
+        redMats.push(o.material);
         if (isGold) { o.material.metalness = 0.6; o.material.roughness = 0.35; }
       } else if (isGold && o.material.name === 'Crab_Cream') {
         o.material.color.copy(new THREE.Color(0xffc23d));
@@ -631,6 +854,10 @@ function makeCrab(kind) {
       o.userData.crabRoot = group;
     }
   });
+  group.userData.redMats = redMats;
+  group.userData.baseTint = redTint;
+  group.userData.speciesId = speciesDef ? speciesDef.id : kind;
+  group.userData.tierId = tierDef.id;
   group.add(model);
   group.userData.model = model;
 
@@ -702,11 +929,14 @@ function makeCrab(kind) {
     pole.position.set(0, CRAB_DIMS.foot + poleH / 2, -0.03); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：スケール0.85〜1.1（色・歩調位相の差と合わせてクローン感を消す）。ボスは通常の1.5倍まで
+  // 個体差：スケール0.85〜1.1（歩調位相の差と合わせてクローン感を消す）。
+  // 種類の大きさ目安と大きさ段階の倍率を掛ける（§3.1）。ボスは通常の1.5倍まで
   const variation = 0.85 + rand() * 0.25;
-  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * variation * (isBoss ? 1.5 : 1);
+  const speciesSize = speciesDef ? speciesDef.size : 1;
+  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * speciesSize * tierDef.scale * variation * (isBoss ? 1.5 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
+  group.userData.variation = variation;
   return group;
 }
 /* 検品用カウンタ（SAK-50再検品）：?debug=1 の時だけループ内で画面に表示する。
@@ -1152,6 +1382,9 @@ function freshRunState() {
     t: 0, dur: runDuration(), day: 0, rankAtStart: S.rank,
     order: { type: 'count', target: 0 }, // 第1期は匹数注文のみ（§9。既知の弱点として仕様に明記済み）
     poppedRun: 0, maxChain: 0,
+    /* 永続値の仮加算（§3.10）：累計ドパ・累計収穫数・図鑑の記録はラン中はここに積み、
+       精算の完了時にだけ S へ確定する。異常終了したランでは丸ごと破棄される */
+    provDopa: 0, provHarvest: 0, provDex: {},
     src: { tap: 0, crit: 0, chain: 0, fever: 0, auto: 0, gold: 0, boss: 0 },
     srcCount: { tapPopped: 0, critHits: 0, chainPopped: 0, feverRuns: 0, autoSec: 0, goldSeen: 0 },
     bossSpawned: false, bossResult: null,
@@ -1176,7 +1409,10 @@ function startRun() {
   document.getElementById('sheet-open').classList.add('hidden');
   refreshTitle();
   spawnTimer = 0.3;
-  for (let i = 0; i < 4; i++) spawnCrab('normal');
+  // 新種の初登場予約（§3.6）：規模が上がった次のランでは、新しい種類を必ず最初の湧きに混ぜる
+  const reserve = (S.newSpeciesReserve || []).slice();
+  S.newSpeciesReserve = [];
+  for (let i = 0; i < 4; i++) spawnCrab('normal', reserve[i] ? { speciesId: reserve[i] } : null);
   syncAutoWorker();
   notice('営業 ' + run.day + '日目、開店です。本日の注文：カニ ' + fmtInt(run.order.target) + '匹分。', 3600);
   updateMilestoneBoard(true);
@@ -1197,22 +1433,39 @@ function endRun() {
   if (bossObj) r.bossResult = '逃走'; // 閉店まで倒せなかった（§3.3。ペナルティなし）
   const total = runTotalDopa();
   const achieved = r.poppedRun >= r.order.target;
-  const ypRaw = 0.85 * Math.sqrt(total); // 変換式（§4.1：since-reset）。係数は SAK-55 で 1.0→0.85 に改訂
-  const ypBase = Math.ceil(ypRaw); // 表示用の基本YP（未達時はこれがそのまま獲得YP）
-  let ypGain = ypBase, bonus = 0;
+  /* 換算（SAK-82 §2.2）：出荷額（円） = ceil( 85 × sqrt(ラン内ドパ) × 注文ボーナス )。
+     切り上げは最後に1回だけ。旧YP式（0.85）の ×100 で、実質バランスは変えない（§2.3） */
+  const moneyBase = Math.ceil(85 * Math.sqrt(total)); // 未達時はこれがそのまま獲得額
+  let moneyGain = moneyBase, bonusMoney = 0;
   if (achieved) {
-    ypGain = Math.ceil(ypRaw * orderBonusMult()); // 注文達成ボーナス ×1.5〜（§2.2・§6.2）。切り上げは最後に1回だけ（§4.1、SAK-74）
-    bonus = ypGain - ypBase;
-    S.rank++; // ランクは注文達成でだけ +1（§2.2）
+    moneyGain = Math.ceil(85 * Math.sqrt(total) * orderBonusMult());
+    bonusMoney = moneyGain - moneyBase;
+    S.rank++; // ランクは注文達成でだけ +1（§3.8）
   }
-  S.yp += ypGain;
+  S.money += moneyGain;
+  /* 永続値の確定（§3.10）：ラン中の仮加算をここで初めて S へ移す。
+     あわせて規模段階を再判定し、上がったら新種の初登場を次ランへ予約する（§3.6） */
+  S.totalDopa += r.provDopa;
+  S.totalHarvest += r.provHarvest;
+  Object.keys(r.provDex).forEach((k) => {
+    const e = S.dex[k]; if (!e) return;
+    const p = r.provDex[k];
+    e.count += p.count;
+    if (p.maxCm > e.maxCm) e.maxCm = p.maxCm;
+    if (p.count > 0 && !e.found) { e.found = true; if (!S.dexUnseen.includes(k)) S.dexUnseen.push(k); }
+  });
+  const newScale = scaleStageFor(S.totalHarvest);
+  if (newScale > S.scale) {
+    S.scale = newScale;
+    S.newSpeciesReserve = SPECIES.filter((sp) => sp.stage === newScale).map((sp) => sp.id);
+  }
   let newBest = false, nearMiss = 0;
   if (!S.best || total > S.best.dopa) { S.best = { dopa: total, day: r.day }; newBest = true; }
   else if (total >= S.best.dopa * 0.9) nearMiss = Math.ceil(S.best.dopa - total); // §5.2：90%以上だけ「あと少し」を出す
   checkAchievements(); // ラン内イベント分の承認を精算に集約する（§5.4）
   lastSummary = {
     day: r.day, total, achieved, target: r.order.target, poppedRun: r.poppedRun,
-    ypBase, ypGain, bonus, newBest, nearMiss,
+    moneyBase, moneyGain, bonusMoney, newBest, nearMiss,
     best: S.best ? { dopa: S.best.dopa, day: S.best.day } : null,
     rows: SRC_DEFS.map((d) => ({ id: d.id, name: d.name, dopa: r.src[d.id], count: d.count(r) }))
       .filter((row) => row.dopa > 0 || (row.id === 'boss' && r.rankAtStart >= 3)), // ゼロ行は出さない。ボス行だけランク3以上で常時（§5.1）
@@ -1276,12 +1529,12 @@ function renderSettlement() {
     });
     if (sm.goldSeen > 0) html += '<div class="settle-note">金カニバフの残りは持ち越せません。カニの都合です。</div>'; // §3.4の注記
   }
-  // 変換の見せ方（§5.1・反証4）：合計を大きく先に → 矢印 → YPは「+○○」の獲得として
+  // 変換の見せ方（§4.5）：合計を大きく先に → 矢印 → 出荷額は「+○○円」の獲得として
   html += '<div class="settle-total-label">本日のドパ合計</div>';
   html += '<div class="settle-total">' + fmtVal(Math.floor(total)) + 'ドパ</div>';
   html += '<div class="settle-arrow">↓ 変換</div>';
-  html += '<div class="settle-yp">屋台ポイント +' + fmtInt(sm.ypGain) + '</div>';
-  if (sm.achieved) html += '<div class="settle-note">注文達成ボーナス込み（基本 ' + fmtInt(sm.ypBase) + ' YP ＋ ボーナス ' + fmtInt(sm.bonus) + ' YP）</div>';
+  html += '<div class="settle-yp">出荷額 +' + fmtInt(sm.moneyGain) + '円</div>';
+  if (sm.achieved) html += '<div class="settle-note">注文達成ボーナス込み（基本 ' + fmtInt(sm.moneyBase) + '円 ＋ ボーナス ' + fmtInt(sm.bonusMoney) + '円）</div>';
   // フィーバーは内訳と二重に数えず、重なり分を注記としてだけ見せる（§5.1・2026-12-08決定）
   const feverRow = sm.rows.find((row) => row.id === 'fever');
   if (feverRow && feverRow.dopa > 0) {
@@ -1354,12 +1607,6 @@ function refreshTitle() {
   }
 }
 
-function currentMult() {
-  let m = 1;
-  if (nowSec() < feverUntil) m *= feverMultBase();
-  if (buff && nowSec() < buff.until) m *= buff.mult;
-  return m;
-}
 function isFever() { return nowSec() < feverUntil; }
 
 // カニの次の目的地を引く（SAK-50-4）：フィールド内（x ±FIELD_HALF、z −2.6〜2.2）から。
@@ -1372,9 +1619,19 @@ function pickCrabTarget(c) {
     if (dx * dx + dz * dz > 1.0 || i === 3) { c.targetX = tx; c.targetZ = tz; return; }
   }
 }
-function spawnCrab(kind) {
+function spawnCrab(kind, opts) {
   if (crabs.length >= MAX_CRABS && kind !== 'boss') return null;
-  const group = makeCrab(kind);
+  /* 個体の決定（SAK-82 §3.1・I-3）：通常個体は規模段階のミックスから種類を引き、
+     大きさ段階を抽選する。出現の瞬間に HP・価値を確定し、その個体の生涯固定する */
+  const o3 = opts || {};
+  let speciesDef, tierDef;
+  if (kind === 'boss') { speciesDef = BOSS_DEF; tierDef = TIER_BY_ID.normal; }
+  else if (kind === 'gold') { speciesDef = GOLD_DEF; tierDef = TIER_BY_ID.normal; }
+  else {
+    speciesDef = SPECIES_BY_ID[o3.speciesId || pickSpeciesId()];
+    tierDef = o3.tier || rollSizeTier();
+  }
+  const group = makeCrab(kind, { species: speciesDef, tier: tierDef });
   if (!group) return null; // モデル未着の間は出さない
   // スポーンはステージ全域に散らす（端に集めて中央を空にしない）。端で切れない内側マージンを取る
   const fromLeft = Math.random() < 0.5;
@@ -1383,12 +1640,18 @@ function spawnCrab(kind) {
   group.position.set(startX, 0, kind === 'boss' ? -1 : -2.6 + Math.random() * 4.8);
   group.rotation.y = (Math.random() - 0.5) * 0.3; // カニは正面を向いたまま横歩きする
   scene.add(group);
-  const hp = kind === 'boss' ? bossMaxHp() : 1;
+  const variation = group.userData.variation || 1;
+  let hp, value, cm;
+  if (kind === 'boss') { hp = bossMaxHp(); value = 3 * hp; cm = 0; } // ボスの個体価値 ＝ 3 × 最大HP（§3.8・SAK-87）
+  else if (kind === 'gold') { hp = GOLD_DEF.hp; value = 0; cm = Math.round(12 * variation * 10) / 10; } // 金カニは HP 3 固定・価値を持たない（§3.8）
+  else { const st = crabStats(speciesDef.id, tierDef.id, S.scale, variation); hp = st.hp; value = st.value; cm = st.cm; }
   const crab = {
     group, kind, hp, maxHp: hp,
-    bornAt: nowSec(), // 金カニの寿命（13秒、§2）の起点にも使う
+    species: speciesDef, tier: tierDef, value, cm,
+    dullStage: 0, // 甲羅のくすみ段階（§3.3）
+    bornAt: nowSec(), // 金カニの寿命（13秒、§3.8）の起点にも使う
     sinking: 0,       // 金カニが砂へ沈む演出の開始時刻（0=まだ）
-    speed: (fromLeft ? 1 : -1) * (0.4 + Math.random() * 0.4) * (kind === 'boss' ? 0.5 : 1),
+    speed: (fromLeft ? 1 : -1) * (0.4 + Math.random() * 0.4) * speciesDef.speed,
     phase: Math.random() * Math.PI * 2,
     boss: kind === 'boss',
     // 断続移動の状態（進む／止まる）。vel は実効速度で、目標速度へなだらかに寄せる
@@ -1416,7 +1679,7 @@ function spawnCrab(kind) {
   if (kind === 'gold') crabPlaySnap(crab);
   return crab;
 }
-function bossMaxHp() { return Math.round((18 + Math.floor(S.popped / 50) * 0.5) * Math.pow(1.05, Math.max(0, S.rank - 3))); } // §3.3：累計処理項の係数とランク倍率は SAK-55 で ×6／1.15→×0.5／1.05 に改訂
+function bossMaxHp() { return Math.round((18 + Math.floor(S.totalHarvest / 50) * 0.5) * Math.pow(1.05, Math.max(0, S.rank - 3))); } // §3.8：累計収穫数で読む（SAK-87 の読み替え）。係数 ×0.5／ランク倍率 1.05 は SAK-57 改訂値
 function removeCrab(crab) {
   const A = crab.group.userData.anim;
   if (A) A.mixer.stopAllAction();
@@ -1587,6 +1850,7 @@ function worldToScreen(pos, yOff) {
   return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
 }
 function renderFloater(f) {
+  if (f.kind === 'dmg' || f.kind === 'dmgcrit') { f.el.textContent = fmtVal(Math.round(f.value)); return; } // ダメージ数字（§3.3）：「+○ドパ」と付けず、格も小さくする
   if (f.kind === 'agg') {
     f.el.innerHTML = '合計 +' + fmtVal(f.value) + 'ドパ <span class="floater-chain">' + f.chainCount + '連鎖</span>';
   } else if (f.kind === 'auto') {
@@ -1664,11 +1928,11 @@ const GOLD_SPOTTED_LINE = '金カニの目撃情報が寄せられています�
 // 新規セリフ16本は文案待ち（文系担当）。場面とゲートだけをここに定め、文案が入るまでは出さない。
 // text が null の行はプールに入らない（プレースホルダー文は表示しない）。
 const PENDING_TICKER_LINES = [
-  { scene: '累計段階：処理数〜100',        gate: () => S.popped <= 100, text: '処理数がまだ二桁です。カニ側は様子見を続けています。' },
-  { scene: '累計段階：処理数〜1,000',      gate: () => S.popped > 100 && S.popped <= 1000, text: '処理数が三桁に到達しました。記念式典は行われません。' },
-  { scene: '累計段階：処理数〜1万',        gate: () => S.popped > 1000 && S.popped <= 10000, text: '処理数が四桁となりました。集計表の欄が足りなくなりました。' },
-  { scene: '累計段階：処理数〜10万',       gate: () => S.popped > 10000 && S.popped <= 100000, text: '処理数が五桁になりました。報告書は三桁時代の様式のままです。' },
-  { scene: '累計段階：処理数10万超',       gate: () => S.popped > 100000, text: '処理数が六桁を超えました。数えるのをやめることが決定されました。' },
+  { scene: '累計段階：処理数〜100',        gate: () => S.totalHarvest <= 100, text: '処理数がまだ二桁です。カニ側は様子見を続けています。' },
+  { scene: '累計段階：処理数〜1,000',      gate: () => S.totalHarvest > 100 && S.totalHarvest <= 1000, text: '処理数が三桁に到達しました。記念式典は行われません。' },
+  { scene: '累計段階：処理数〜1万',        gate: () => S.totalHarvest > 1000 && S.totalHarvest <= 10000, text: '処理数が四桁となりました。集計表の欄が足りなくなりました。' },
+  { scene: '累計段階：処理数〜10万',       gate: () => S.totalHarvest > 10000 && S.totalHarvest <= 100000, text: '処理数が五桁になりました。報告書は三桁時代の様式のままです。' },
+  { scene: '累計段階：処理数10万超',       gate: () => S.totalHarvest > 100000, text: '処理数が六桁を超えました。数えるのをやめることが決定されました。' },
   { scene: '強化所持：ハサミの握力',       gate: () => S.board.power >= 1, text: '握力の強化が完了しました。カニの挨拶が少し痛くなりました。' },
   { scene: '強化所持：爆発の巻き込み範囲', gate: () => S.board.radius >= 1, text: '爆発の範囲が拡大されました。近所のカニへの事前連絡は完了しています。' },
   { scene: '強化所持：会心のハサミ',       gate: () => S.board.crit >= 1, text: '会心の一撃が記録されました。狙っていたかどうかは不明です。' },
@@ -1710,57 +1974,109 @@ function advanceTicker() {
   showTickerLine(pool[tickerIdx]);
 }
 
-// 連鎖爆発：タップ起点から半径内を芋づるに。深くなるほど半径は減衰する
-function explode(crab, depth, isCrit) {
+/* ================= HP制の収穫モデル（SAK-82 §3.3・§3.4。I-3） =================
+   火力は全て「ダメージ」に統一する。削っただけでは1ドパも入らず、
+   HPを削り切った瞬間だけ収穫ドパが発生する。帰属はとどめを刺した発生源で決める */
+/* 甲羅のくすみ（§3.3）：通常種はバーなし。残HPの段階を甲羅の色で出す
+   （100〜67%＝通常色／66〜34%＝くすみ／33〜1%＝さらにくすみ） */
+function updateDull(crab) {
+  if (crab.kind !== 'normal' || !crab.group.userData.redMats) return;
+  const ratio = crab.maxHp > 0 ? crab.hp / crab.maxHp : 0;
+  const stage = ratio > 0.66 ? 0 : ratio > 0.33 ? 1 : 2;
+  if (stage === crab.dullStage) return;
+  crab.dullStage = stage;
+  const f = [1, 0.72, 0.5][stage];
+  const base = crab.group.userData.baseTint;
+  crab.group.userData.redMats.forEach((m) => { m.color.copy(base).multiplyScalar(f); });
+}
+/* 収穫ドパの確定式（§3.3）：個体価値に倍率群を掛ける。実数のまま加算し、表示だけ整数部を使う */
+function harvestDopaFor(crab) {
+  let gain = crab.value; // 個体価値には値段係数（§2.5）まで織り込み済み
+  gain *= mekiMult(crab.species.id);
+  if (isFever()) gain *= feverMultBase(); // フィーバーは単価の時間（火力には掛からない）
+  if (buff && nowSec() < buff.until) gain *= buff.mult;
+  gain *= dexBonusMult();
+  gain *= nigiwaiMult();
+  gain *= prestigeMult();
+  return gain;
+}
+/* ダメージを与える。HPが尽きたら収穫する。戻り値：収穫したら true。
+   source は 'tap'／'crit'／'chain'／'auto'（とどめ帰属。§3.4） */
+function applyDamage(crab, dmg, source, depth, showDmg) {
+  if (!crabs.includes(crab) || crab.sinking) return false;
+  const pos = crab.group.position.clone();
+  pos.y += CRAB_DIMS.h * (crab.group.userData.baseScale || 0.8) * 1.1; // 粒子と数字は甲羅の少し上から出す
+  let d = dmg;
+  if (crab.boss) d *= (1 + nodeLv('boss')); // 対策班の補正は全ダメージに掛かる（§3.3・SAK-87）
+  crab.hp -= d;
+  if (crab.hp > 0) {
+    updateDull(crab);
+    if (showDmg) {
+      spawnParticles(pos, 0xe6392b, 5, false);
+      sfxPop(0);
+      addTrauma(0.18);
+      // ダメージ数字：収穫ドパの浮き文字より小さい格で区別する（§3.3。プールは共有）
+      const sp = worldToScreen(pos, 0.25);
+      if (sp) spawnFloater(sp.x + (Math.random() * 40 - 20), sp.y, Math.round(d), source === 'crit' ? 'dmgcrit' : 'dmg');
+    }
+    hitstopUntil = Math.max(hitstopUntil, nowSec() + 0.03); // 倒せなかった場合のヒットストップ（§3.3）
+    updateUI();
+    return false;
+  }
+  harvestCrab(crab, source, depth);
+  return true;
+}
+/* タップの入口：タップダメージ（会心はそのヒットのダメージ ×5） */
+function hitCrab(crab, isCrit) {
+  applyDamage(crab, tapDamage() * (isCrit ? critMult() : 1), isCrit ? 'crit' : 'tap', 0, true);
+}
+/* 収穫：収穫されたカニは爆発し、連鎖半径内の全個体へ爆発ダメージを与える */
+function harvestCrab(crab, source, depth) {
+  const isCrit = source === 'crit';
   if (!crabs.includes(crab) || crab.sinking) return;
   const pos = crab.group.position.clone();
   pos.y += CRAB_DIMS.h * (crab.group.userData.baseScale || 0.8) * 1.1; // 粒子と数字は甲羅の少し上から出す
   const wasBoss = crab.boss;
   const wasGold = crab.kind === 'gold';
 
-  const dmg = wasBoss ? (1 + S.board.boss) : 1;
-  crab.hp -= dmg;
-  if (crab.hp > 0) {
-    spawnParticles(pos, 0xe6392b, 9, false);
-    sfxPop(depth);
-    addTrauma(0.25);
-    hitstopUntil = Math.max(hitstopUntil, nowSec() + 0.03);
-    updateUI();
-    return;
-  }
-
   removeCrab(crab);
   chain++;
   chainTimer = 1.2;
 
   // 報酬：数字の加算と表示更新を、演出より先に必ず通す（タップ→数字が追える形）
-  let gain = tapPower();
-  if (wasGold) gain *= 8;
-  if (wasBoss) gain *= 60;
-  if (isCrit) gain *= critMult();
-  gain *= currentMult();
-  S.totalDopa += gain;
-  S.popped++;
+  /* 収穫ドパは §3.3 の確定式で決まる（金カニは価値を持たず、バフで報いる。§3.8）。
+     累計類は仮加算（§3.10）：精算で確定するまでは S の累計に触らない */
+  const gain = wasGold ? 0 : harvestDopaFor(crab);
   if (wasBoss) S.lastBossWinAt = Date.now();
-  /* 発生源別の内訳（SESSION_SPEC §5.1）：タップ／会心／連鎖／金カニは排他の区分で数え、
+  if (run) {
+    // 図鑑の仮記録（§3.10）：エントリーごとに {匹数, 最大甲幅} をラン内に積む
+    const key = dexKey(crab.species.id, crab.tier.id);
+    const pe = run.provDex[key] || (run.provDex[key] = { count: 0, maxCm: 0 });
+    pe.count++;
+    if (crab.cm > pe.maxCm) pe.maxCm = crab.cm;
+    run.provDopa += gain;
+    run.provHarvest++;
+  }
+  /* 発生源別の内訳（§3.4）：帰属はとどめを刺した発生源で決め、全行の合計はラン内ドパと必ず一致させる。
      フィーバー行だけ「フィーバー中に発生したドパ総額」として重ねて数える。
-     ボス報酬はその場で加算せず、精算の「ボス撃破」行に一括計上する（§3.3） */
+     ボス報酬はその場で加算せず、精算の「ボス撃破」行に一括計上する（§3.8） */
   if (run) {
     run.poppedRun++;
     if (chain > run.maxChain) run.maxChain = chain;
-    if (isFever()) run.src.fever += gain;
+    if (isFever() && gain > 0) run.src.fever += gain;
     if (wasBoss) {
       run.src.boss += gain;
       run.bossResult = '撃破';
     } else {
       S.dopa += gain;
       let g = gain;
-      if (buff && nowSec() < buff.until && !wasGold) { // 金カニバフ中の増分は金カニ行へ（§5.1）
+      if (buff && nowSec() < buff.until && !wasGold && g > 0) { // 金カニバフの増分は金カニ行へ帰属（§3.3・§3.4）
         const inc = g * (1 - 1 / buff.mult);
         run.src.gold += inc; g -= inc;
       }
-      if (wasGold) run.src.gold += g;
-      else if (depth > 0) { run.src.chain += g; run.srcCount.chainPopped++; }
+      if (wasGold) { /* 金カニ自体の収穫は 0 ドパ。「金カニ」行はバフ増分の帰属行（§3.4） */ }
+      else if (source === 'chain') { run.src.chain += g; run.srcCount.chainPopped++; }
+      else if (source === 'auto') { run.src.auto += g; }
       else if (isCrit) { run.src.crit += g; run.srcCount.critHits++; }
       else { run.src.tap += g; run.srcCount.tapPopped++; }
     }
@@ -1773,10 +2089,10 @@ function explode(crab, depth, isCrit) {
   // 音は数字より先に鳴らす（§1）。その直後にフローティング数字を出す
   if (isCrit) sfxCrit(); else sfxPop(depth);
   const sp = worldToScreen(pos, 0.25);
-  if (sp) {
+  if (sp && gain > 0) {
     const sx = sp.x + (Math.random() * 60 - 30); // 開始位置をずらして重なりを散らす（§1）
     if (depth >= 3) addToAggregator(sx, sp.y, gain); // depth3以降は集約フローターへ（§1）
-    else spawnFloater(sx, sp.y, gain, isCrit ? 'crit' : 'normal');
+    else spawnFloater(sx, sp.y, gain, isCrit ? 'crit' : source === 'auto' ? 'auto' : 'normal');
   }
   spawnRing(pos, wasGold || isFever());
 
@@ -1803,11 +2119,11 @@ function explode(crab, depth, isCrit) {
     notice('金カニ効果：×' + pick.m + '（' + pick.d + '秒間）。カニたちがざわついています。', 3200, PRIO.GOLD);
   }
 
-  // フィーバー予告：24連鎖の瞬間だけスロー＋ズーム（1回のフィーバーにつき1回、§2）
-  if (chain === 24 && !isFever()) {
+  // フィーバー予告：発動1つ手前の連鎖の瞬間だけスロー＋ズーム（1回のフィーバーにつき1回、§2）
+  if (chain === FEVER_CHAIN_NEED - 1 && !isFever()) {
     slowUntil = nowSec() + (LOW_POWER ? 0.2 : 0.3);
   }
-  if (chain >= 25 && !isFever()) {
+  if (chain >= FEVER_CHAIN_NEED && !isFever()) {
     feverUntil = nowSec() + feverDuration();
     S.feverCount = (S.feverCount || 0) + 1;
     if (run) run.srcCount.feverRuns++;
@@ -1818,12 +2134,13 @@ function explode(crab, depth, isCrit) {
   }
 
 
-  const radius = chainRadiusFor(crab) * Math.pow(0.93, depth);
-  const minRadius = chainRadiusFor(crab) * 0.4;
-  const r = Math.max(radius, minRadius);
+  /* 爆発ダメージの連鎖（§3.4）：半径もダメージも depth で減衰しない。
+     連鎖の切れ目は半径とHPだけに置く */
+  const r = chainRadiusFor(crab);
+  const expDmg = explosionDamage();
   const neighbors = crabs.filter((c) => !c.sinking && c.group.position.distanceTo(pos) <= r + (c.boss ? 1 : 0));
   neighbors.forEach((n, i) => {
-    setTimeout(() => explode(n, depth + 1, false), 70 * (i + 1));
+    setTimeout(() => applyDamage(n, expDmg, 'chain', depth + 1, false), 70 * (i + 1));
   });
 
   checkAchievements();
@@ -1832,9 +2149,9 @@ function explode(crab, depth, isCrit) {
 
 // ================= 実績 =================
 const ACHIEVEMENTS = [
-  { id: 'p10',   name: '新人研修修了',       desc: 'カニを10匹処理した。研修は以上です。',        hint: 'ヒント：カニを合計10匹タップすると承認されます。', test: () => S.popped >= 10 },
-  { id: 'p100',  name: 'カニ経済の担い手',   desc: 'カニを100匹処理した。経済は回っています。',  hint: 'ヒント：カニを合計100匹処理すると昇進します。', test: () => S.popped >= 100 },
-  { id: 'p1000', name: 'カニ長者',           desc: 'カニを1,000匹処理した。長者番付に載るのはカニだけです。', hint: 'ヒント：カニを合計1,000匹処理すると番付に載ります。', test: () => S.popped >= 1000 },
+  { id: 'p10',   name: '新人研修修了',       desc: 'カニを10匹処理した。研修は以上です。',        hint: 'ヒント：カニを合計10匹タップすると承認されます。', test: () => S.totalHarvest >= 10 },
+  { id: 'p100',  name: 'カニ経済の担い手',   desc: 'カニを100匹処理した。経済は回っています。',  hint: 'ヒント：カニを合計100匹処理すると昇進します。', test: () => S.totalHarvest >= 100 },
+  { id: 'p1000', name: 'カニ長者',           desc: 'カニを1,000匹処理した。長者番付に載るのはカニだけです。', hint: 'ヒント：カニを合計1,000匹処理すると番付に載ります。', test: () => S.totalHarvest >= 1000 },
   { id: 'd1m',   name: '会議室の主',         desc: '総ドパ100万到達。会議室はあなたのものです。カニの許可は取れています。', hint: 'ヒント：総ドパが100万に届くと会議室がもらえます。', test: () => S.totalDopa >= 1e6 },
   { id: 'reb1',  name: '生まれ直したカニ',   desc: '1回転生した。前世の記憶はハサミの感触だけ残っています。', hint: 'ヒント：事務所で1回転生すると承認されます。', test: () => S.stones >= 1 },
 ];
@@ -1873,13 +2190,13 @@ function nodeUnlockText(n) {
 // 強化の効果量（§3）：木札への常時表示と購入ストリップの前値→後値で同じ実数を使う。書式は仕様固定
 function effectParts(id, lv) {
   switch (id) {
-    case 'power':  return { label: 'タップ', value: '+' + fmtVal((1 + lv * 2) * prestigeMult()) + 'ドパ' };
+    case 'power':  return { label: 'タップ火力', value: fmtVal((1 + lv * 2) * fireMult()) + 'ダメージ' };
     case 'radius': return { label: '連鎖半径', value: (2.1 + lv * 0.35).toFixed(1) };
     case 'crit':   return { label: '会心', value: fmtVal(Math.min(0.05 + lv * 0.03, 0.5) * 100) + '%・×5' };
-    case 'auto':   return { label: '自動', value: '毎秒 +' + fmtVal(lv * tapPower() * 0.35) + 'ドパ' };
+    case 'auto':   return { label: '自動', value: '毎秒 ' + fmtVal(lv * tapDamage() * 0.35) + 'ダメージ' };
     case 'fever':  return { label: 'フィーバー', value: '×' + fmtVal(3 + lv * 0.5) + '・' + fmtVal(10 + lv * 1.5) + '秒' };
     case 'gold':   return { label: '金カニ出現', value: fmtVal((0.02 + lv * 0.008) * 100) + '%' };
-    case 'boss':   return { label: 'ボスへの効き', value: (1 + lv) + '発分' };
+    case 'boss':   return { label: 'ボスへの効き', value: 'ダメージ ×' + (1 + lv) };
     case 'spring': return { label: '湧き間隔', value: '×' + fmtVal(1 - 0.05 * lv) };
     case 'nest':   return { label: '金カニ寿命', value: '+' + fmtVal(1.5 * lv) + '秒' };
     case 'hours':  return { label: '営業時間', value: fmtVal(40 + 2 * lv) + '秒' };
@@ -1921,17 +2238,18 @@ function boardCard(n) {
   } else {
     const next = effectParts(n.id, lv + 1);
     const cost = nodeCost(n);
-    if (S.yp < cost) card.classList.add('tag-blocked');
+    if (S.money < cost) card.classList.add('tag-blocked');
     html += '<div class="tag-next">' + next.label + ' ' + eff.value + ' → ' + next.value + '</div>' +
-      '<button type="button" class="tag-buy"' + (S.yp < cost ? ' disabled' : '') + '>' + fmt(cost) + ' YP で購入</button>';
+      '<button type="button" class="tag-buy"' + (S.money < cost ? ' disabled' : '') + '>' + fmt(cost) + ' 円で購入</button>';
   }
   card.innerHTML = html;
   const buy = card.querySelector('.tag-buy');
   if (buy) buy.addEventListener('click', () => {
     const c = nodeCost(n);
-    if (S.yp < c) return; // 足りない時はボタンが disabled（UI整理 §3.3）。ここは保険
+    if (S.money < c) return; // 足りない時はボタンが disabled（UI整理 §3.3）。ここは保険
     const lvBefore = nodeLv(n.id);
-    S.yp -= c; S.board[n.id]++;
+    S.money -= c; S.board[n.id]++;
+    if (n.place) S.placeUnlocked[n.id] = true; // 配置の解放状態は購入で立ち、のれん分け後も残る（§5.1）
     sfxBuy();
     showBuyResult(n, lvBefore, S.board[n.id]); // 購入フィードバックは購入ストリップへ（v3.2 §3をボードにも適用）
     renderBoard(); renderPlacement(); updateUI(); saveGame();
@@ -1948,11 +2266,11 @@ function lockedCard(n) {
   return div;
 }
 function renderBoard() {
-  // 要約行は「祭りランク／営業日数」の2項目だけ（UI整理 §3.4）。YPは下端固定バーが正（§3.1）
+  // 要約行は「祭りランク／営業日数」の2項目だけ（UI整理 §3.4）。お金は下端固定バーが正（§3.1）
   const sumEl = document.getElementById('board-summary');
   if (sumEl) sumEl.textContent = '祭りランク ' + S.rank + ' ／ 営業 ' + S.runCount + '日目';
   const barYp = document.getElementById('board-bar-yp');
-  if (barYp) barYp.textContent = '屋台ポイント ' + fmtInt(S.yp) + ' YP';
+  if (barYp) barYp.textContent = 'お金 ' + fmtInt(S.money) + '円';
   const box = document.getElementById('board-nodes');
   if (!box) return;
   box.innerHTML = '';
@@ -2039,7 +2357,7 @@ function updateUI() {
     pill.classList.add('hidden');
   }
   const pn = document.getElementById('prestige-note');
-  if (pn) pn.textContent = 'のれん分けは準備中です（第2期）。転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + (Math.round(prestigeMult() * 10) / 10);
+  if (pn) pn.textContent = 'のれん分けは準備中です（I-11）。転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + fmtVal(prestigeMult()) + ' ／ 火力倍率 ×' + fmtVal(fireMult());
   updateMilestoneBoard(false);
   updateFestival();
 }
@@ -2057,12 +2375,13 @@ function updateFestival() {
    自動カニ砲 Lv.1以上で屋台の脇に「自動係」カニを常駐させ、1秒ごとの働きを見せる。
    自動係は makeCrab('auto') で作る：固定色（橙）＋藍のはちまき＋ティックごとの Snap で、
    通常カニと見分けが付く（見た目改訂 §2・§7-7、追加修正2）。
-   経済の加算そのものはメインループ側で実時間ベースに行う（追加修正1）。
-   ここでは「実際に加算された量」をそのまま表示する（表示と実加算を一致させる）。 */
+   ダメージの適用そのものはメインループ側（自動DPS。§3.3）で行い、
+   ここは Snap と光の輪の見せ方だけを担う。 */
 let autoWorker = null;
 let autoTickTimer = 0;
 let autoSnapT = 0;      // 自動係の Snap 再生の残り（実時間秒）。終わったら Idle へ戻す
-let autoSecondAccum = 0; // 直近1秒間に実際に加算された自動収入（表示はこの実測値を使う）
+let autoDmgTimer = 0;   // 自動DPSの発射タイマー（1秒ごとに最も近い個体へダメージ。§3.3）
+const AUTO_ANCHOR = { x: 3.55, y: 0, z: -3.35 }; // 自動係の定位置（「最も近い」の基準点。§9 未決3-E7 の当面の解釈）
 function syncAutoWorker() {
   const want = !!(S && S.board.auto >= 1 && phase === 'run'); // 自動係はラン内の存在（§3）
   if (want && !autoWorker && crabProto && scene) {
@@ -2081,7 +2400,7 @@ function syncAutoWorker() {
 }
 // realDt は実時間の経過秒。1秒ごとに Snap＋輪＋実加算分のフローターを出す
 function autoWorkerTick(realDt) {
-  if (!autoWorker) { autoSecondAccum = 0; return; }
+  if (!autoWorker) return;
   const A = autoWorker.userData.anim;
   if (A) A.mixer.update(realDt);
   if (autoSnapT > 0) {
@@ -2102,13 +2421,8 @@ function autoWorkerTick(realDt) {
     if (d < bestD) { bestD = d; target = c; }
   });
   if (target) spawnRing(target.group.position.clone(), false);
-  // 表示する数字は、この1秒に実際に加算された量そのもの（追加修正1：表示と実加算の一致）
-  const gained = autoSecondAccum;
-  autoSecondAccum = 0;
-  if (gained > 0) {
-    const sp = worldToScreen(autoWorker.position, 0.35);
-    if (sp) spawnFloater(sp.x, sp.y, gained, 'auto');
-  }
+  /* 数字は出さない：自動のダメージと収穫ドパは、メインループ側の applyDamage／
+     harvestCrab が対象のカニの位置にそのまま出す（source 'auto' の帰属と一致させる） */
 }
 
 function doPrestige() {
@@ -2191,7 +2505,7 @@ function onPointerDown(ev) {
   const crab = pickCrab(ev.clientX, ev.clientY);
   if (crab) {
     const isCrit = Math.random() < critChance();
-    explode(crab, 0, isCrit);
+    hitCrab(crab, isCrit);
   }
 }
 
@@ -2210,19 +2524,40 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ================= メインループ =================
-// ボス体力バー（§2）：ボス出現中だけ、頭上に名前・体力・残り秒を1要素で投影表示する
+/* 大物バー（SAK-82 §3.3・§4.2）：大・特大・ボスだけが頭上に共有バー1個を持つ。
+   同時表示は最もカメラに近い1体を優先し、対象が倒れるか入れ替わるまで固定する。
+   通常種はバーなし（甲羅のくすみで出す） */
+let barTarget = null;
 function updateBossBar() {
   const el = document.getElementById('boss-bar');
-  if (!bossObj || !crabs.includes(bossObj)) { el.classList.add('hidden'); return; }
-  const sp = worldToScreen(bossObj.group.position, 0.5);
+  if (barTarget && (!crabs.includes(barTarget) || barTarget.hp <= 0)) barTarget = null;
+  if (!barTarget) {
+    if (bossObj && crabs.includes(bossObj)) barTarget = bossObj;
+    else {
+      let best = null, bestZ = -Infinity;
+      crabs.forEach((c) => {
+        if (c.sinking || !c.tier || c.tier.id === 'normal') return;
+        if (c.group.position.z > bestZ) { bestZ = c.group.position.z; best = c; } // z が大きい＝カメラに近い
+      });
+      barTarget = best;
+    }
+  }
+  if (!barTarget) { el.classList.add('hidden'); return; }
+  const sp = worldToScreen(barTarget.group.position, 0.5);
   if (!sp) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.style.left = sp.x + 'px';
   el.style.top = sp.y + 'px';
   document.getElementById('boss-hp-fill').style.width =
-    Math.max(0, Math.min(100, (bossObj.hp / bossObj.maxHp) * 100)) + '%';
-  document.getElementById('boss-time').textContent =
-    'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (bossObj.bornAt || nowSec())))) + ' 秒';
+    Math.max(0, Math.min(100, (barTarget.hp / barTarget.maxHp) * 100)) + '%';
+  if (barTarget.boss) {
+    document.getElementById('boss-name').textContent = '常務取締役カニ';
+    document.getElementById('boss-time').textContent =
+      'あと ' + Math.max(0, Math.ceil(30 - (nowSec() - (barTarget.bornAt || nowSec())))) + ' 秒';
+  } else {
+    document.getElementById('boss-name').textContent = barTarget.species.name + '（' + barTarget.tier.name + '）';
+    document.getElementById('boss-time').textContent = 'HP ' + Math.max(0, Math.ceil(barTarget.hp)) + ' / ' + barTarget.maxHp;
+  }
 }
 let lastT = performance.now();
 let lastAutoRealT = performance.now(); // 自動収入の実時間積算の起点（追加修正1）
@@ -2246,21 +2581,25 @@ function loop(t) {
     camera.updateProjectionMatrix();
   }
 
-  /* 自動収入は実時間で積算する（追加修正1）。
-     以前はフレーム間隔を 0.05秒に丸めた dt で加算していたため、低fps環境では
-     ゲーム内時間が実時間より遅く進み、「表示の毎秒」より実際の増え方が
-     大きく下回っていた（実測で表示の約1/4）。表示レート（autoPerSec）と
-     実加算を同じ実時間に揃え、1秒ごとの表示も実加算の実測値を使う。 */
+  /* 自動DPSは実時間で数える（低fps環境で「表示の毎秒」と実効がずれないように）。
+     1秒ごとに最も近い個体へ、その間に溜まったダメージをまとめて与える（§3.3）。
+     旧モデル（ドパの直接加算）と違い、HPを削り切らなければ収穫にはならない */
   const realAutoDt = Math.min((t - lastAutoRealT) / 1000, 8 * 3600);
   lastAutoRealT = t;
-  if (phase === 'run' && autoPerSec() > 0 && realAutoDt > 0) { // 自動係はラン内でのみ働く（§8）
-    const gain = autoPerSec() * currentMult() * realAutoDt;
-    S.dopa += gain; S.totalDopa += gain;
-    autoSecondAccum += gain;
-    if (run) {
-      run.src.auto += gain;
-      run.srcCount.autoSec += realAutoDt;
-      if (isFever()) run.src.fever += gain;
+  if (phase === 'run' && nodeLv('auto') > 0 && realAutoDt > 0) { // 自動係はラン内でのみ働く（§3.10）
+    autoDmgTimer += realAutoDt;
+    if (run) run.srcCount.autoSec += realAutoDt;
+    if (autoDmgTimer >= 1) {
+      const dmg = autoDamagePerSec() * autoDmgTimer;
+      autoDmgTimer = 0;
+      const anchor = autoWorker ? autoWorker.position : AUTO_ANCHOR;
+      let target = null, bestD = Infinity;
+      crabs.forEach((c) => {
+        if (c.sinking) return;
+        const d = c.group.position.distanceTo(anchor);
+        if (d < bestD) { bestD = d; target = c; }
+      });
+      if (target) applyDamage(target, dmg, 'auto', 0, false);
     }
   }
 
@@ -2396,13 +2735,18 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build SAK-79\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-2/I-3\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
+        '\nmoney: ' + Math.floor(S.money) + ' / scale: ' + S.scale + ' (' + stageDef(S.scale).name + ')' +
+        '\ntotalHarvest: ' + S.totalHarvest + ' / dex: ' + dexDiscoveredCount() + '/20' +
+        '\ntapDmg: ' + fmtVal(tapDamage()) + ' / chain: ' + chain +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
         '\nsnaps: ' + kdStats.snaps + '\npops: ' + kdStats.pops + '\ncrabs: ' + crabs.length +
         '\nanim: ' + JSON.stringify(counts) +
-        (c0 ? '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
+        (c0 ? '\ncrab0: ' + (c0.species ? c0.species.id : '?') + '/' + (c0.tier ? c0.tier.id : '?') +
+          ' hp ' + Math.max(0, Math.ceil(c0.hp)) + '/' + c0.maxHp + ' val ' + Math.floor(c0.value || 0) +
+          '\ncrab0 yaw(deg): ' + Math.round(c0.group.rotation.y * 180 / Math.PI) +
           '\ncrab0 pos: ' + c0.group.position.x.toFixed(1) + ', ' + c0.group.position.z.toFixed(1) +
           '\ncrab0 dir: ' + c0.dirX.toFixed(2) + ', ' + c0.dirZ.toFixed(2) : '');
     }
@@ -2593,6 +2937,10 @@ async function init() {
     S.lastRun = null;
     saveGame();
     setTimeout(() => notice('昨日の営業は精算前に終わりました。', 4200), 600);
+  }
+  // v2 → v3 移行の案内（§5.2）：規模の判定と図鑑の新設を notice 1行で知らせる
+  if (migrationKind === 'v2') {
+    setTimeout(() => notice('記録を新しい形式に移しました。養殖場の規模は「' + stageDef(S.scale).name + '」と判定され、カニ図鑑ができました。', 5200), 1500);
   }
   openSheet('board'); // 起動時の初期選択は屋台ボード（UI整理 §4.2）。開店はボード下端の固定バーから
   // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）

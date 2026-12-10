@@ -154,6 +154,15 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   font-size: 17px; color: #1d3557;
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 8px rgba(255, 251, 238, 0.75);
 }
+/* ダメージ数字（SAK-82 §3.3）：収穫ドパ（20px）より小さい格で区別する。プールは共有 */
+.floater.kind-dmg {
+  font-size: 15px; color: #ffffff;
+  text-shadow: 0 0 2px #1d3557, 1px 0 0 #1d3557, -1px 0 0 #1d3557, 0 1px 0 #1d3557, 0 -1px 0 #1d3557;
+}
+.floater.kind-dmgcrit {
+  font-size: 22px; color: #f2a007;
+  text-shadow: 0 0 3px #fffbee, 1px 0 0 #7a5200, -1px 0 0 #7a5200, 0 1px 0 #7a5200, 0 -1px 0 #7a5200;
+}
 
 /* ---------- お知らせ：上から下がる木の札（影は付けない） ---------- */
 #notice-board {
