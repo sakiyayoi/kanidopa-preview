@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=77">
+<link rel="stylesheet" href="style.css?v=78">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -21,9 +21,10 @@
   <main id="stage-wrap">
     <canvas id="game-canvas"></canvas>
 
-    <!-- ラン中HUDは1式だけ（UI整理 §1.1）：左上ドパ＋状態サブ行、右上に注文票ピル、左下にティッカー -->
+    <!-- ラン中HUD（固定UIの1点目）：左上ドパ＋連鎖カウンタ＋状態サブ行。右上に注文票ピル、下端に実況帯、大物バーで固定UIは4点だけ（SAK-88 §5.1） -->
     <div id="hud">
       <div id="hud-dopa-row"><span id="ui-dopa">0</span><span id="hud-dopa-unit">ドパ</span></div>
+      <div id="hud-chain" class="hidden"><span id="ui-chain">0連鎖</span><span id="ui-chain-next"></span></div>
       <div id="hud-sub" class="hidden"><span id="ui-buff"></span></div>
     </div>
     <!-- 注文票ピル（UI整理 §1.2）：残り時間と注文進捗はここだけに出す -->

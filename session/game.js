@@ -75,7 +75,7 @@ const ALL_NODE_IDS = ['power', 'radius', 'crit', 'auto', 'boss', 'spring', 'prep
    種類×大きさ×規模段階のデータ定義と、個体HP・個体価値の確定式。
    大原則「硬さ＝値段」：通常種・通常の大きさでは基礎価値＝基礎HP */
 const SPECIES = [
-  { id: 'hime',     name: 'ヒメガニ',     hp: 1,  tint: 0xffe3b3, size: 0.7,  speed: 1.35, stage: 1 },
+  { id: 'hime',     name: 'ヒメガニ',     hp: 1,  tint: 0xffe3b3, size: 0.85, speed: 1.35, stage: 1 }, // size は SAK-88 §4.2 で 0.7→0.85（最小種でも画面幅の10%を割らないため）
   { id: 'aka',      name: 'アカガニ',     hp: 2,  tint: 0xffffff, size: 1.0,  speed: 1.0,  stage: 1 },
   { id: 'mikan',    name: 'ミカンガニ',   hp: 4,  tint: 0xf2a65a, size: 1.0,  speed: 1.0,  stage: 2 },
   { id: 'beni',     name: 'ベニガニ',     hp: 6,  tint: 0xd96b4f, size: 1.05, speed: 0.85, stage: 3 },
@@ -103,13 +103,15 @@ const SIZE_TIERS = [
 const TIER_BY_ID = {};
 SIZE_TIERS.forEach((t) => { TIER_BY_ID[t.id] = t; });
 /* 規模段階（§3.6）：解放条件は累計収穫数。転生でも消えない（決定3）。
-   group／keep は §3.2 の群れサイズと最低キープ（I-4 のスポーンディレクターが使う） */
+   group／keep は §3.2 の群れサイズと最低キープ（I-4 のスポーンディレクターが使う）。
+   group／keep の値は SAK-88 §4.4 の新表（カニ大型化に合わせた密度引き下げ）で、
+   経済の再検は SAK-90（補充3.6秒とのセットで確定） */
 const SCALE_STAGES = [
-  { name: '浜の片隅',     threshold: 0,     mult: 1.0, group: [3, 5],  keep: [8, 12] },
-  { name: '小さな養殖場', threshold: 240,   mult: 1.6, group: [4, 6],  keep: [10, 14] },
-  { name: '養殖場',       threshold: 1100,  mult: 2.5, group: [5, 8],  keep: [12, 16] },
-  { name: '大きな養殖場', threshold: 4600,  mult: 3.8, group: [5, 8],  keep: [14, 18] },
-  { name: 'カニ水産',     threshold: 14000, mult: 5.5, group: [6, 10], keep: [16, 20] },
+  { name: '浜の片隅',     threshold: 0,     mult: 1.0, group: [3, 4],  keep: [6, 8] },
+  { name: '小さな養殖場', threshold: 240,   mult: 1.6, group: [4, 5],  keep: [7, 10] },
+  { name: '養殖場',       threshold: 1100,  mult: 2.5, group: [4, 6],  keep: [8, 11] },
+  { name: '大きな養殖場', threshold: 4600,  mult: 3.8, group: [5, 6],  keep: [9, 12] },
+  { name: 'カニ水産',     threshold: 14000, mult: 5.5, group: [5, 7],  keep: [10, 14] },
 ];
 const PRICE_COEF = 1.0; // 値段係数（§2.5：経済の唯一の調整ノブ。初期値1.0、調整幅0.8〜2.0）
 function scaleStageFor(totalHarvest) {
@@ -288,7 +290,7 @@ function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
 function feverChainNeed() { return (run && run.daily === 'kaigi') ? 15 : 20; }
 function orderBonusMult() { return Math.min(1.5 + 0.1 * nodeLv('regular'), 2.1); } // 注文ボーナス（§2.2。効率軸完成 +0.1 は I-8）
 /* 匹数注文の目標（§3.8・SAK-85）：段階基礎値（26／49／94／153／225）＋ (ランク−1) */
-function orderTarget() { return [26, 49, 94, 153, 225][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); }
+function orderTarget() { return [26, 49, 94, 153, 190][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); } // 段階5基礎値は SAK-90 決定で 225→190
 
 /* 本日のおすすめ（§3.8。I-5）：ランごとに1つ、4種から抽選する。
    同じ種類は2連続まで（直近2回が同種なら、その種類を候補から外す）。
@@ -799,7 +801,7 @@ function blobShadowTexture() {
    旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は本物のアニメーションと
    二重に動いて嘘になるため全廃した（DESIGN_SPEC 見た目改訂 §2）。
    読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
-const CRAB_BASE_WIDTH = 0.60;   // 通常カニの目標の幅（ワールド単位）。2026-12-09 改訂（SAK-77）：本人の体感（「カニがもっとでかい方が気持ちいい」）を優先し、旧仕様上限＝屋台幅の1/6（0.55）は上書きされた（SESSION_SPEC §3.1）
+const CRAB_BASE_WIDTH = 1.38;   // 通常カニ（アカ）の目標の幅（ワールド単位）。SAK-88 §4.2：画面幅の12%（カメラの見える幅 11.5 × 0.12）。旧 0.60（SAK-77）は画面幅の約5.2%しかなく「小さくて何をしているか分からない」の主因だった
 // 寸法は直書きせず、ロード時に Box3 で実測してここへ入れる（見た目改訂 §7-1）
 let CRAB_NATIVE_WIDTH = 0.5529; // 初期値は取得時の実測（SOURCE.md）。ロード時に再実測して上書きする
 let CRAB_DIMS = { w: 0.5529, h: 0.1484, d: 0.4723, foot: 0 }; // foot = -min.y（足元の持ち上げ量）
@@ -877,9 +879,11 @@ function makeCrab(kind, opts) {
     isGold ? GOLD_DEF.tint : isBoss ? BOSS_DEF.tint : isAuto ? 0xf2a65a : (speciesDef ? speciesDef.tint : 0xffffff)
   );
   const redMats = []; // 甲羅のくすみ（§3.3：残HPの段階表示）で色を差し替えるために保持する
+  const allMats = []; // ヒット時の白フラッシュ（SAK-88 §5.1）で emissive を触るために全マテリアルを保持する
   model.traverse((o) => {
     if (o.isMesh) {
       o.material = o.material.clone();
+      allMats.push(o.material);
       if (o.material.name === 'Crab_Red') {
         o.material.color.copy(redTint);
         redMats.push(o.material);
@@ -892,6 +896,7 @@ function makeCrab(kind, opts) {
     }
   });
   group.userData.redMats = redMats;
+  group.userData.allMats = allMats;
   group.userData.baseTint = redTint;
   group.userData.speciesId = speciesDef ? speciesDef.id : kind;
   group.userData.tierId = tierDef.id;
@@ -934,9 +939,10 @@ function makeCrab(kind, opts) {
   group.userData.blob = blob;
 
   // タップ判定ボックス（§7-3）：レイキャストの対象はこの不可視ボックス1つだけにする。
-  // アニメーションで動く21メッシュを直接狙わないので、判定がブレずコストも一定になる
+  // アニメーションで動く21メッシュを直接狙わないので、判定がブレずコストも一定になる。
+  // 大きさは見た目の実寸×1.3（SAK-88 §5.1：判定・見た目・フィードバックの3つの大きさを揃える）
   const hitbox = new THREE.Mesh(
-    new THREE.BoxGeometry(CRAB_DIMS.w * 1.15, CRAB_DIMS.h * 1.1, CRAB_DIMS.d * 1.15),
+    new THREE.BoxGeometry(CRAB_DIMS.w * 1.3, CRAB_DIMS.h * 1.1, CRAB_DIMS.d * 1.3),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
   );
   hitbox.position.y = CRAB_DIMS.foot + CRAB_DIMS.h * 0.55;
@@ -966,11 +972,12 @@ function makeCrab(kind, opts) {
     pole.position.set(0, CRAB_DIMS.foot + poleH / 2, -0.03); pole.userData.crabRoot = group;
     group.add(pole);
   }
-  // 個体差：スケール0.85〜1.1（歩調位相の差と合わせてクローン感を消す）。
-  // 種類の大きさ目安と大きさ段階の倍率を掛ける（§3.1）。ボスは通常の1.5倍まで
-  const variation = 0.85 + rand() * 0.25;
+  // 個体差：スケール0.9〜1.1（歩調位相の差と合わせてクローン感を消す）。
+  // 下限は SAK-88 §4.2（最小個体＝ヒメ×0.9でも画面幅の9.2%を割らない）。
+  // 種類の大きさ目安と大きさ段階の倍率を掛ける（§3.1）。ボスは通常の2.0倍（SAK-88 §4.2：特大×1.8より大きいことが前提）
+  const variation = 0.9 + rand() * 0.2;
   const speciesSize = speciesDef ? speciesDef.size : 1;
-  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * speciesSize * tierDef.scale * variation * (isBoss ? 1.5 : 1);
+  const baseScale = (CRAB_BASE_WIDTH / CRAB_NATIVE_WIDTH) * speciesSize * tierDef.scale * variation * (isBoss ? 2.0 : 1);
   group.scale.setScalar(baseScale);
   group.userData.baseScale = baseScale;
   group.userData.variation = variation;
@@ -1016,7 +1023,7 @@ const LOW_POWER = (() => {
     return cores <= 4 || mem <= 3 || (small && cores <= 6);
   } catch (e) { return false; }
 })();
-const MAX_CRABS = LOW_POWER ? 14 : 22; // 同居上限（§3.1）。2026-12-09 改訂（SAK-77）：密度を上げてまとめて狩れるようにする（旧 9／13）
+const MAX_CRABS = LOW_POWER ? 10 : 14; // 同居上限。SAK-88 §4.4：カニ大型化（占有面積 約5.3倍）に合わせ「密度より大きさ優先」で 22→14（低負荷 14→10）。経済の再検は SAK-90
 const FIELD_HALF = 4.5; // カニの活動範囲（±）。端で半分切れない内側マージン込み
 const MAX_PARTICLES = LOW_POWER ? 260 : 480;
 let scene, camera, renderer, raycaster, pointerV;
@@ -1403,16 +1410,17 @@ function runPhaseName() {
 }
 /* ================= スポーンディレクター（SAK-82 §3.2・I-4） =================
    湧きは「1匹ずつの間隔」ではなく 群れ＋最低キープ数＋補充チェック で決める。
-   補充チェックは 4.2秒間隔（全段階共通。SAK-85 で 0.5秒から再設計）。
+   補充チェックは 3.6秒間隔（全段階共通。SAK-85 で 4.2秒に再設計し、
+   SAK-88 の密度引き下げに合わせた SAK-90 の再検で 3.6秒に再調整した）。
    チェック時点で同居数が最低キープを下回っていたら 1群れだけ 補充する
    （不足分を全て埋めるのではない。不足が群れサイズ未満なら端数の小群れ。
    SAK-85 の再シミュレーション前提＝SAK-86 A1 で定義を固定）。
    群れの個体は湧き地点から 60ms ずつずらして順に出現させる（§3.2・SAK-81）。
    旧モデル（SAK-77 の間隔カーブで1匹ずつ湧かせる方式）は本チケットで置き換えた */
-const REFILL_BASE = 4.2;           // 補充チェック間隔（秒。全段階共通。§3.2）
+const REFILL_BASE = 3.6;           // 補充チェック間隔（秒。全段階共通。§3.2・SAK-90決定）
 const REFILL_FLOOR = 2.1;          // 湧き水による短縮の下限（秒。§3.2）
 const REFILL_FLOOR_HOUJOU = 1.68;  // 本日のおすすめ「豊漁」の日の下限（§3.2）
-const OPEN_KEEP = 6;               // 開店（0〜3秒）の最低キープ（全段階共通。§3.2）
+const OPEN_KEEP = 5;               // 開店（0〜3秒）の最低キープ（全段階共通。§3.2・SAK-88 §4.4で 6→5）
 const GROUP_STAGGER_MS = 60;       // 群れPOPのずらし（ミリ秒。§3.2）
 let refillTimer = 0;               // 次の補充チェックまでの残り秒
 let pendingSpawns = [];            // 60msずらしで出現待ちの個体キュー { at, kind, speciesId, point }
@@ -1424,10 +1432,10 @@ const SPAWN_POINTS = [
 ];
 function pickSpawnPoint() { return SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)]; }
 
-/* 最低キープ（§3.2）：開店（正規化0〜3秒）は全段階共通で6。
+/* 最低キープ（§3.2）：開店（正規化0〜3秒）は全段階共通で5（SAK-88 §4.4）。
    開店前の仕込み（prep）所持時は、開店から Lv×1秒間（最大5秒）だけ後半値で先行させる。
    前半／後半はラン進行（正規化40秒）の 20秒 で切り替える。
-   低負荷モードでは min(表の値, 12) に丸める（上限14との矛盾の解消。§3.2・§8統一記録6） */
+   低負荷モードでは min(表の値, 10) に丸める（低負荷の同居上限10との矛盾の解消） */
 function keepTarget() {
   if (!run) return OPEN_KEEP;
   const def = stageDef(S.scale);
@@ -1438,7 +1446,7 @@ function keepTarget() {
     if (nodeLv('prep') > 0 && run.t < Math.min(5, nodeLv('prep') * 1)) keep = def.keep[1];
   } else if (tn < 20) keep = def.keep[0];
   else keep = def.keep[1];
-  if (LOW_POWER) keep = Math.min(keep, 12);
+  if (LOW_POWER) keep = Math.min(keep, 10);
   return keep;
 }
 /* 増殖軸の完成判定（R2・§3.7）：同軸の全ノード Lv.1+ で群れサイズ +1匹（常時）。
@@ -1455,9 +1463,8 @@ function groupSize() {
   if (axisCompleteGrow()) n += 1;
   return n;
 }
-/* 補充チェック間隔（§3.2）：基礎 4.2秒。カニの湧き水（spring）で ×(1 − 0.05×Lv)、
-   配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒
-   （湧き水 Lv10 でちょうど下限に到達する設計）。
+/* 補充チェック間隔（§3.2）：基礎 3.6秒（SAK-90決定）。カニの湧き水（spring）で ×(1 − 0.05×Lv)、
+   配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒。
    本日のおすすめ「豊漁」の日はさらに ×0.8 で下限は 1.68秒。
    おすすめの抽選は startRun の drawDaily（§3.8。I-5 で実装） */
 function refillInterval() {
@@ -1492,6 +1499,11 @@ function spawnGroup(opts) {
   if (mixed && altSpecies && altSpecies !== baseSpecies) mixedGroupsLeft--;
   const point = pickSpawnPoint();
   const t0 = performance.now();
+  /* 群れの個体間隔（SAK-88 §4.4）：新サイズでは旧来の近傍ランダムだと個体が重なって
+     1つの塊に見える。格子状に間隔（カニ幅の0.6倍以上＝基準幅×0.7）を空け、
+     重なりではなく 60ms ずらしの「連なり」で出す */
+  const spacing = CRAB_BASE_WIDTH * 0.7;
+  const cols = Math.max(1, Math.ceil(Math.sqrt(want)));
   for (let i = 0; i < want; i++) {
     const kind = Math.random() < goldChance() ? 'gold' : 'normal';
     let speciesId;
@@ -1500,9 +1512,14 @@ function spawnGroup(opts) {
       else if (mixed && altSpecies && i >= Math.ceil(want / 2)) speciesId = altSpecies;
       else speciesId = baseSpecies;
     }
+    const gx = (i % cols) - (cols - 1) / 2;
+    const gz = Math.floor(i / cols) - 0.5;
     pendingSpawns.push({
       at: t0 + i * GROUP_STAGGER_MS, kind, speciesId,
-      point: { x: point.x + (Math.random() * 1.2 - 0.6), z: point.z + Math.random() * 0.5 },
+      point: {
+        x: THREE.MathUtils.clamp(point.x + gx * spacing + (Math.random() * 0.3 - 0.15), -FIELD_HALF, FIELD_HALF),
+        z: THREE.MathUtils.clamp(point.z + gz * spacing * 0.8 + (Math.random() * 0.2 - 0.1), -2.6, 2.2),
+      },
     });
   }
   kdStats.groups++;
@@ -1567,7 +1584,7 @@ function startRun() {
   pendingSpawns = [];
   refillTimer = refillInterval();
   mixedGroupsLeft = 2 + Math.floor(Math.random() * 2); // 2種混合の群れは1ランに数回だけ（§3.1）
-  // 開店群れ（§3.2・§3.6）：最低キープ（開店6／仕込み時は後半値）まで一気に満ちる。
+  // 開店群れ（§3.2・§3.6）：最低キープ（開店5／仕込み時は後半値）まで一気に満ちる。
   // 新種の初登場予約は最初の群れに混ぜる
   const reserve = (S.newSpeciesReserve || []).slice();
   S.newSpeciesReserve = [];
@@ -1832,12 +1849,12 @@ function spawnCrab(kind, opts) {
   pickCrabTarget(crab);
   // タップ判定は判定ボックスだけに crabRef を付ける（§7-3）
   if (group.userData.hitbox) group.userData.hitbox.userData.crabRef = crab;
-  ensureHitboxMin(crab);
   animSet(group, 'walk', { fade: 0 }); // 初期状態は移動中なので Walk から始める
   crabs.push(crab);
   // POP演出（SAK-77）：砂の輪と軽いポップ音は出現の瞬間にここで出す。
-  // 拡大バウンスはメインループ側で bornAt からの経過で効かせる
-  spawnPopRing(group.position);
+  // 拡大バウンスはメインループ側で bornAt からの経過で効かせる。
+  // 砂の輪の径はその個体の実幅に追随させる（SAK-88 §5.1：輪が個体より小さいと出現が読めない）
+  spawnPopRing(group.position, CRAB_DIMS.w * (group.userData.baseScale || 1));
   sfxSpawnPop();
   // 金カニ出現時は Snap を1回（目撃の合図、§2）
   if (kind === 'gold') crabPlaySnap(crab);
@@ -1900,14 +1917,16 @@ function popScaleF(c) {
 }
 let popRings = [];
 const popRingGeo = new THREE.RingGeometry(0.8, 1.0, 32);
-function spawnPopRing(pos) {
+function spawnPopRing(pos, crabW) {
   const m = new THREE.Mesh(popRingGeo,
     new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
   m.rotation.x = -Math.PI / 2;
   m.position.set(pos.x, 0.05, pos.z);
   m.userData.noHit = true;
   scene.add(m);
-  popRings.push({ mesh: m, life: 0.5 });
+  // 輪の径は個体の実幅に追随（SAK-88 §5.1）：外径が 個体幅×0.6 → ×1.3 に広がる（ジオメトリ外半径1.0＝外径はスケールの2倍）
+  const w = crabW || CRAB_BASE_WIDTH;
+  popRings.push({ mesh: m, life: 0.5, from: w * 0.3, to: w * 0.65 });
   kdStats.pops++; // 検品用カウンタ（?debug=1 で画面表示。SAK-79）
 }
 function addTrauma(v) {
@@ -2014,7 +2033,9 @@ function worldToScreen(pos, yOff) {
   return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
 }
 function renderFloater(f) {
-  if (f.kind === 'dmg' || f.kind === 'dmgcrit') { f.el.textContent = fmtVal(Math.round(f.value)); return; } // ダメージ数字（§3.3）：「+○ドパ」と付けず、格も小さくする
+  if (f.kind === 'dmg') { f.el.textContent = fmtVal(Math.round(f.value)); return; } // ダメージ数字（SAK-88 §5.1）：「+○ドパ」と付けない
+  if (f.kind === 'dmgcrit') { f.el.textContent = '会心 ' + fmtVal(Math.round(f.value)); return; } // 会心は色だけに頼らず文字を併記（SAK-88 §5.1）
+  if (f.kind === 'crit') { f.el.textContent = '会心 +' + fmtVal(f.value) + 'ドパ'; return; }
   if (f.kind === 'agg') {
     f.el.innerHTML = '合計 +' + fmtVal(f.value) + 'ドパ <span class="floater-chain">' + f.chainCount + '連鎖</span>';
   } else if (f.kind === 'auto') {
@@ -2168,20 +2189,24 @@ function harvestDopaFor(crab) {
    source は 'tap'／'crit'／'chain'／'auto'（とどめ帰属。§3.4） */
 function applyDamage(crab, dmg, source, depth, showDmg) {
   if (!crabs.includes(crab) || crab.sinking) return false;
+  // 大物バーは「最後にダメージを与えた大物」に追随する（SAK-88 §5.1）
+  if (crab.boss || (crab.tier && crab.tier.id !== 'normal')) lastHitBig = crab;
   const pos = crab.group.position.clone();
   pos.y += CRAB_DIMS.h * (crab.group.userData.baseScale || 0.8) * 1.1; // 粒子と数字は甲羅の少し上から出す
   let d = dmg;
   if (crab.boss) d *= (1 + nodeLv('boss')); // 対策班の補正は全ダメージに掛かる（§3.3・SAK-87）
   crab.hp -= d;
+  if (showDmg) crab.hitAt = nowSec(); // プレイヤーのタップが当たった個体：白フラッシュ＋1.15倍の跳ねの起点（SAK-88 §5.1。適用はメインループ）
   if (crab.hp > 0) {
     updateDull(crab);
     if (showDmg) {
-      spawnParticles(pos, 0xe6392b, 5, false);
+      spawnParticles(pos, 0xe6392b, 5, false);   // 甲羅の欠け粒子
+      spawnParticles(pos, 0xdcc08a, 3, false);   // 砂ぼこり（SAK-88 §5.1：削れている逐次フィードバック）
       sfxPop(0);
       addTrauma(0.18);
-      // ダメージ数字：収穫ドパの浮き文字より小さい格で区別する（§3.3。プールは共有）
+      // ダメージ数字：タップ位置の真上に、収穫数字とは別のレーン（少し左寄り）で出す（SAK-88 §5.1。プールは共有）
       const sp = worldToScreen(pos, 0.25);
-      if (sp) spawnFloater(sp.x + (Math.random() * 40 - 20), sp.y, Math.round(d), source === 'crit' ? 'dmgcrit' : 'dmg');
+      if (sp) spawnFloater(sp.x - 24 + (Math.random() * 12 - 6), sp.y, Math.round(d), source === 'crit' ? 'dmgcrit' : 'dmg');
     }
     hitstopUntil = Math.max(hitstopUntil, nowSec() + 0.03); // 倒せなかった場合のヒットストップ（§3.3）
     updateUI();
@@ -2509,6 +2534,27 @@ function renderPlacement() {
 
 function updateUI() {
   document.getElementById('ui-dopa').textContent = fmt(S.dopa);
+  /* 連鎖カウンタ（SAK-88 §5.1）：ドパ表示の直下に常設する主役の状態信号。
+     「○連鎖」＋「あと○でフィーバー」で、今自分が何をしているかに答える。
+     連鎖が切れたら（1.2秒無収穫）その場で0に戻る様子もここに出る。
+     フィーバー中はこの位置で「フィーバー！」と出す（専用画面の予算は使わない） */
+  const chainRow = document.getElementById('hud-chain');
+  if (phase === 'run' && run) {
+    chainRow.classList.remove('hidden');
+    const cEl = document.getElementById('ui-chain');
+    const nEl = document.getElementById('ui-chain-next');
+    if (isFever()) {
+      chainRow.classList.add('fever');
+      cEl.textContent = 'フィーバー！';
+      nEl.textContent = chain + '連鎖';
+    } else {
+      chainRow.classList.remove('fever');
+      cEl.textContent = chain + '連鎖';
+      nEl.textContent = 'あと' + Math.max(0, feverChainNeed() - chain) + 'でフィーバー';
+    }
+  } else {
+    chainRow.classList.add('hidden');
+  }
   // 状態サブ行（UI整理 §1.1）：フィーバー／金カニバフの残りだけを最大2項目。
   // 毎秒表示と倍率の常時表示は出さない（§1.3）。どちらも無い時は行自体を消す
   const items = [];
@@ -2517,14 +2563,17 @@ function updateUI() {
   const sub = document.getElementById('hud-sub');
   sub.classList.toggle('hidden', items.length === 0);
   document.getElementById('ui-buff').textContent = items.slice(0, 2).join('／');
-  // 注文票ピル（UI整理 §1.2）：残り時間と注文進捗はここだけに出す。ラン中だけ表示
+  // 注文票ピル（UI整理 §1.2）：残り時間と注文進捗はここだけに出す。ラン中だけ表示。
+  // 残り匹数だけは 20px に格上げする（SAK-88 §5.1：「あと何匹狩ればいいか」の判断そのものだから）
   const pill = document.getElementById('order-pill');
   if (phase === 'run' && run) {
     pill.classList.remove('hidden');
     const remain = Math.max(0, Math.ceil(run.dur - run.t));
-    pill.textContent = runPhaseName() === 'last'
-      ? 'ラストオーダー あと' + remain + '秒'
-      : '注文 あと' + Math.max(0, run.order.target - run.poppedRun) + '匹 ／ あと' + remain + '秒';
+    if (runPhaseName() === 'last') {
+      pill.textContent = 'ラストオーダー あと' + remain + '秒';
+    } else {
+      pill.innerHTML = '注文 あと<span class="pill-num">' + Math.max(0, run.order.target - run.poppedRun) + '</span>匹 ／ あと' + remain + '秒';
+    }
   } else {
     pill.classList.add('hidden');
   }
@@ -2603,29 +2652,10 @@ function doPrestige() {
 }
 
 // ================= 入力（タップ→数字を必ず通す） =================
-/* UI整理 §1.6：判定ボックスの画面投影サイズに下限を足す。幅・高さが画面幅の12%
-   （390pxで約47px）未満なら、ボックスだけを広げる（見た目は変えない）。
-   ×1.15の実測ボックス／105pxフォールバックと、この下限のうち一番大きいものを採る形にする */
-function ensureHitboxMin(crab) {
-  const hb = crab.group.userData.hitbox;
-  if (!hb || !camera) return;
-  const pos = crab.group.position;
-  const bs = crab.group.userData.baseScale || 1;
-  const midY = CRAB_DIMS.foot + CRAB_DIMS.h * 0.55; // 判定ボックス中心の高さ（makeCrab の配置と一致）
-  const c0 = worldToScreen(pos, midY);
-  if (!c0) return;
-  const wrap = document.getElementById('stage-wrap');
-  if (!wrap) return;
-  const minPx = wrap.getBoundingClientRect().width * 0.12;
-  const worldW = CRAB_DIMS.w * 1.15 * bs;
-  const worldH = CRAB_DIMS.h * 1.1 * bs;
-  const rx = worldToScreen({ x: pos.x + worldW, y: pos.y, z: pos.z }, midY);
-  const ry = worldToScreen(pos, midY + worldH);
-  let sx = 1, sy = 1;
-  if (rx) { const px = Math.abs(rx.x - c0.x); if (px > 0.5) sx = Math.max(1, minPx / px); }
-  if (ry) { const py = Math.abs(ry.y - c0.y); if (py > 0.5) sy = Math.max(1, minPx / py); }
-  hb.scale.set(sx, sy, sx);
-}
+/* 判定の大きさは SAK-88 §5.1 で実寸に統一した：判定ボックス＝見た目の実寸×1.3
+   （makeCrab 側）。旧 UI整理 §1.6 の「投影サイズの下限でボックスを広げる」補正と、
+   画面距離フォールバック（下限105px）は、叩いた場所と当たる個体がずれる原因
+   だったため両方とも廃止した。見えた輪郭の少し外までが判定になる */
 function crabFromObject(obj) {
   let n = obj;
   while (n) {
@@ -2641,7 +2671,8 @@ function pickCrab(clientX, clientY) {
   const wrap = document.getElementById('stage-wrap');
   const rect = wrap.getBoundingClientRect();
   const px = clientX - rect.left, py = clientY - rect.top;
-  // 第1段：レイキャスト（対象は個体ごとの判定ボックスだけ。§7-3）
+  // 判定はレイキャストだけ（対象は個体ごとの判定ボックス＝実寸×1.3。§7-3・SAK-88 §5.1）。
+  // 画面距離フォールバックは廃止したので、外れたタップは空振りになる
   pointerV.x = (px / rect.width) * 2 - 1;
   pointerV.y = -(py / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerV, camera);
@@ -2652,32 +2683,35 @@ function pickCrab(clientX, clientY) {
     const crab = crabFromObject(hits[i].object);
     if (crab && crabs.includes(crab) && !crab.sinking) return crab;
   }
-  // 第2段：指の大きさに合わせた画面距離フォールバック（カニ本体より広く取る）
-  const v = new THREE.Vector3();
-  let best = null, bestD = Infinity;
-  crabs.forEach((c) => {
-    if (c.sinking) return;
-    v.copy(c.group.position); v.y += 0.3; v.project(camera);
-    if (v.z > 1) return;
-    const sx = (v.x * 0.5 + 0.5) * rect.width;
-    const sy = (-v.y * 0.5 + 0.5) * rect.height;
-    const d = Math.hypot(sx - px, sy - py);
-    // 判定は見た目と分離する：カニの実寸が小さくなっても、指で狙える最低105pxは維持する。
-    // 広さはカニの実幅（ワールド単位）から決める（通常0.60→約147px、ボスは実寸に応じて広く。幅は SAK-77 で 0.45→0.60 に改訂）。
-    // UI整理 §1.6の下限（画面幅の12%）も候補に入れ、一番大きいものを採る
-    const worldW = CRAB_NATIVE_WIDTH * (c.group.userData.baseScale || 0.8);
-    const threshold = Math.max(105, 245 * worldW, rect.width * 0.12);
-    if (d < threshold && d < bestD) { bestD = d; best = c; }
-  });
-  return best;
+  return null;
+}
+/* 空振りのフィードバック（SAK-88 §5.1）：砂の小さい煙だけを出す（数字は出さない）。
+   「外した」ことが分かり、連打の誤認を防ぐ */
+function sandPuff(clientX, clientY) {
+  const wrap = document.getElementById('stage-wrap');
+  if (!wrap || !camera) return;
+  const rect = wrap.getBoundingClientRect();
+  pointerV.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerV.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerV, camera);
+  const ray = raycaster.ray;
+  if (Math.abs(ray.direction.y) < 1e-4) return;
+  const t = -ray.origin.y / ray.direction.y; // 地面（y=0）との交点
+  if (t < 0) return;
+  const p = ray.at(t, new THREE.Vector3());
+  p.y = 0.05;
+  spawnParticles(p, 0xdcc08a, 5, false);
 }
 function onPointerDown(ev) {
   ensureAudio();
   requestWakeLock();
+  if (ev.target && ev.target.closest && ev.target.closest('button')) return; // UIボタンのタップはカニ叩きにしない
   const crab = pickCrab(ev.clientX, ev.clientY);
   if (crab) {
     const isCrit = Math.random() < critChance();
     hitCrab(crab, isCrit);
+  } else if (phase === 'run') {
+    sandPuff(ev.clientX, ev.clientY);
   }
 }
 
@@ -2697,13 +2731,17 @@ document.addEventListener('visibilitychange', () => {
 
 // ================= メインループ =================
 /* 大物バー（SAK-82 §3.3・§4.2）：大・特大・ボスだけが頭上に共有バー1個を持つ。
-   同時表示は最もカメラに近い1体を優先し、対象が倒れるか入れ替わるまで固定する。
-   通常種はバーなし（甲羅のくすみで出す） */
+   対象は「最後にダメージを与えた大物」（SAK-88 §5.1：叩いている個体とバーが
+   ずれる問題の解消）。被弾した大物がいない間は従来どおりボス→最もカメラに
+   近い大物の順で選ぶ。通常種はバーなし（甲羅のくすみで出す） */
 let barTarget = null;
+let lastHitBig = null; // 最後にダメージを与えた大物（applyDamage が記録する）
 function updateBossBar() {
   const el = document.getElementById('boss-bar');
   if (barTarget && (!crabs.includes(barTarget) || barTarget.hp <= 0)) barTarget = null;
-  if (!barTarget) {
+  if (lastHitBig && (!crabs.includes(lastHitBig) || lastHitBig.hp <= 0)) lastHitBig = null;
+  if (lastHitBig) barTarget = lastHitBig;
+  else if (!barTarget) {
     if (bossObj && crabs.includes(bossObj)) barTarget = bossObj;
     else {
       let best = null, bestZ = -Infinity;
@@ -2715,7 +2753,9 @@ function updateBossBar() {
     }
   }
   if (!barTarget) { el.classList.add('hidden'); return; }
-  const sp = worldToScreen(barTarget.group.position, 0.5);
+  // バーの足元は対象の実寸の頭上に置く（大型化で個体の高さが変わるため固定値にしない）
+  const topY = (CRAB_DIMS.foot + CRAB_DIMS.h) * barTarget.group.scale.y + 0.15;
+  const sp = worldToScreen(barTarget.group.position, topY);
   if (!sp) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.style.left = sp.x + 'px';
@@ -2731,6 +2771,39 @@ function updateBossBar() {
     document.getElementById('boss-time').textContent = 'HP ' + Math.max(0, Math.ceil(barTarget.hp)) + ' / ' + barTarget.maxHp;
   }
 }
+/* スケール合成の係数（SAK-88 §4.2・§5.1）：表示スケールは毎フレーム
+   baseScale × 出現バウンス × ヒットの跳ね × 透視補正 で合成する */
+const _vdTmp = new THREE.Vector3(), _refTmp = new THREE.Vector3(), _pTmp = new THREE.Vector3();
+/* 透視補正：場の奥（カメラから遠い）ほど小さく見える分を個体側で割り戻す。
+   見かけの大きさは視線深度に反比例するので、補正係数は 個体の深度／基準の深度。
+   基準は場の中央（z=-0.2）。縮小はせず、遠い個体だけを最大1.2倍まで持ち上げ、
+   「場のどこにいても公称の85%を割らない」を担保する */
+function depthComp(c) {
+  if (!camera) return 1;
+  camera.getWorldDirection(_vdTmp);
+  const refD = _refTmp.set(0, 0, -0.2).sub(camera.position).dot(_vdTmp);
+  const d = _pTmp.copy(c.group.position).sub(camera.position).dot(_vdTmp);
+  if (d <= 0 || refD <= 0) return 1;
+  return Math.min(1.2, Math.max(1, d / refD));
+}
+/* ヒットの跳ね：叩かれた個体が 0.15秒で 1.15倍まで跳ねて戻る（SAK-88 §5.1） */
+function hitBounceF(c) {
+  if (c.hitAt == null) return 1;
+  const age = nowSec() - c.hitAt;
+  if (age >= 0.15) return 1;
+  return 1 + 0.15 * Math.sin((age / 0.15) * Math.PI);
+}
+/* 白フラッシュ：叩かれた個体の全マテリアルを 0.15秒だけ白く光らせる（SAK-88 §5.1）。
+   甲羅の色（くすみ）は color 側、フラッシュは emissive 側で分けるので競合しない */
+function updateHitFlash(c) {
+  const mats = c.group.userData.allMats;
+  if (!mats) return;
+  const on = c.hitAt != null && (nowSec() - c.hitAt) < 0.15;
+  if (c.flashOn === on) return;
+  c.flashOn = on;
+  mats.forEach((m) => { if (m.emissive) m.emissive.setRGB(on ? 0.85 : 0, on ? 0.85 : 0, on ? 0.8 : 0); });
+}
+
 let lastT = performance.now();
 let lastAutoRealT = performance.now(); // 自動収入の実時間積算の起点（追加修正1）
 let uiTimer = 0;
@@ -2883,13 +2956,13 @@ function loop(t) {
       c.group.position.z = THREE.MathUtils.clamp(c.group.position.z, -2.6, 2.2);
       pickCrabTarget(c);
     }
-    // POPバウンス（SAK-77）：出現直後だけ baseScale への係数として掛ける。
-    // 係数が1に戻った個体は popDone にして以降触らない。金カニは脈動ブロック側で合成する
-    if (c.kind !== 'gold' && !c.popDone) {
-      const pf = popScaleF(c);
-      c.group.scale.setScalar(c.group.userData.baseScale * pf);
-      if (pf === 1) c.popDone = true;
+    // スケール合成（SAK-88 §4.2・§5.1）：出現バウンス × ヒットの跳ね × 透視補正を
+    // 毎フレーム掛ける（透視補正は移動で変わるため固定できない）。
+    // 金カニは脈動ブロック側で同じ合成をするのでここでは除く
+    if (c.kind !== 'gold') {
+      c.group.scale.setScalar(c.group.userData.baseScale * popScaleF(c) * hitBounceF(c) * depthComp(c));
     }
+    updateHitFlash(c);
   });
 
   // 検品用オーバーレイ（?debug=1 のみ）：Snap発火数とアニメ状態の内訳を数で出す
@@ -2910,7 +2983,33 @@ function loop(t) {
       const c0 = crabs[0];
       const phaseLabel = phase !== 'run' ? (sheetTab === 'board' ? 'ボード' : '精算')
         : runPhaseName() === 'open' ? '開店' : runPhaseName() === 'last' ? 'ラストオーダー' : '営業';
-      kdDebugEl.textContent = 'build I-6\nphase: ' + phaseLabel +
+      /* カニの実測サイズ（SAK-88 §4.2 の検証用）：モデルだけの Box3 を画面へ投影し、
+         画面幅に対する % を出す（判定ボックスや接触影は含めない）。
+         himeW = ヒメの最小個体、farW = 奥（z<-1.5）の最小個体 */
+      const wrapEl = document.getElementById('stage-wrap');
+      const wrapW = wrapEl ? wrapEl.clientWidth : 0;
+      const box3 = new THREE.Box3(), v3 = new THREE.Vector3();
+      let minPct = Infinity, maxPct = 0, himeMin = Infinity, farMin = Infinity;
+      if (wrapW > 0) crabs.forEach((c) => {
+        const model = c.group.userData.model;
+        if (!model) return;
+        box3.setFromObject(model);
+        if (box3.isEmpty()) return;
+        let mn = Infinity, mx = -Infinity;
+        [box3.min.x, box3.max.x].forEach((cx) => [box3.min.y, box3.max.y].forEach((cy) => [box3.min.z, box3.max.z].forEach((cz) => {
+          v3.set(cx, cy, cz).project(camera);
+          const sx = (v3.x * 0.5 + 0.5) * wrapW;
+          if (sx < mn) mn = sx;
+          if (sx > mx) mx = sx;
+        })));
+        const pct = (mx - mn) / wrapW * 100;
+        if (pct < minPct) minPct = pct;
+        if (pct > maxPct) maxPct = pct;
+        if (c.species && c.species.id === 'hime' && pct < himeMin) himeMin = pct;
+        if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
+      });
+      const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
+      kdDebugEl.textContent = 'build S1R\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -2919,6 +3018,8 @@ function loop(t) {
         '\ntapDmg: ' + fmtVal(tapDamage()) + ' / chain: ' + chain +
         '\nsrc: ' + (run ? JSON.stringify(run.src, (k, v) => typeof v === 'number' ? Math.floor(v) : v) : '-') +
         '\nsnaps: ' + kdStats.snaps + '\npops: ' + kdStats.pops + '\ncrabs: ' + crabs.length +
+        '\ncrabW%: min ' + pctTxt(minPct) + ' / max ' + (maxPct ? maxPct.toFixed(1) + '%' : '-') +
+        '\nhimeW%: min ' + pctTxt(himeMin) + ' / farW%: min ' + pctTxt(farMin) +
         '\nrefill: next ' + refillTimer.toFixed(1) + 's / int ' + refillInterval().toFixed(1) + 's / keep ' + (phase === 'run' ? keepTarget() : '-') + ' / pend ' + pendingSpawns.length + ' / groups ' + kdStats.groups + ' / checks ' + kdStats.refills +
         '\nanim: ' + JSON.stringify(counts) +
         (c0 ? '\ncrab0: ' + (c0.species ? c0.species.id : '?') + '/' + (c0.tier ? c0.tier.id : '?') +
@@ -2964,7 +3065,7 @@ function loop(t) {
     }
     if (age >= goldLife()) { c.sinking = nowSec(); return; } // 寿命は金カニの巣で伸びる（§3.4）
     const pulse = 1 + 0.07 * Math.sin(nowSec() * Math.PI * 2 / 0.9); // 脈動（周期0.9秒）
-    c.group.scale.setScalar(c.group.userData.baseScale * pulse * popScaleF(c)); // POPバウンス（SAK-77）も合成する
+    c.group.scale.setScalar(c.group.userData.baseScale * pulse * popScaleF(c) * hitBounceF(c) * depthComp(c)); // POPバウンス・ヒットの跳ね・透視補正も合成する（SAK-88）
     if (age > goldLife() - 2) c.group.visible = Math.floor(nowSec() / 0.15) % 2 === 0; // 残り2秒は0.15秒間隔で点滅
   });
   // 金カニバフの終了通知（§2）：文案待ちの間は出さない
@@ -3000,7 +3101,7 @@ function loop(t) {
     r.life -= rawDt;
     if (r.life <= 0) { scene.remove(r.mesh); r.mesh.material.dispose(); popRings.splice(i, 1); continue; }
     const k = 1 - r.life / 0.5;
-    r.mesh.scale.setScalar(0.25 + k * 0.60);
+    r.mesh.scale.setScalar(r.from + (r.to - r.from) * k);
     r.mesh.material.opacity = 0.9 * (1 - k);
   }
 

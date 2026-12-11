@@ -23,7 +23,7 @@ body {
 }
 #game-canvas { display: block; width: 100%; height: 100%; }
 
-/* ---------- ラン中HUD（UI整理 §1.1）：左上ドパ＋状態サブ行だけ ---------- */
+/* ---------- ラン中HUD：左上ドパ＋連鎖カウンタ＋状態サブ行（SAK-88 §5.1） ---------- */
 #hud {
   position: absolute; top: 0; left: 0; right: 0;
   padding: calc(16px + env(safe-area-inset-top)) 16px 0;
@@ -49,17 +49,30 @@ body {
 #hud-sub.hidden { display: none; }
 #ui-buff { font-weight: 900; color: #8a5d00; }
 #ui-buff:empty { display: none; }
+/* 連鎖カウンタ（SAK-88 §5.1）：ドパの直下に常設する主役の状態信号 */
+#hud-chain {
+  margin-top: 6px;
+  color: #1d3557;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
+}
+#hud-chain.hidden { display: none; }
+#ui-chain { font-size: 20px; font-weight: 900; }
+#ui-chain-next { font-size: 14px; font-weight: 700; margin-left: 8px; }
+#hud-chain.fever #ui-chain { color: #b8860b; } /* 金はフィーバー時だけ（既存原則） */
 
 /* ---------- 注文票ピル（UI整理 §1.2）：立て看板と同じ画材の小さな注文票 ---------- */
 #order-pill {
   position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px;
-  height: 40px; max-width: 210px; z-index: 6;
+  height: 40px; max-width: 260px; z-index: 6;
   display: flex; align-items: center; justify-content: center; padding: 0 12px 7px;
   background: url("assets/parts/P07_order_ticket.png") center / 100% 100% no-repeat;
   color: #1d3557;
   font-size: 16px; font-weight: 900; white-space: nowrap; overflow: hidden;
   font-variant-numeric: tabular-nums; pointer-events: none;
 }
+/* 残り匹数だけ 20px に格上げ（SAK-88 §5.1） */
+#order-pill .pill-num { font-size: 20px; }
 #order-pill.hidden { display: none; }
 
 /* ---------- シート・専用画面の表示中は裏側を止める（UI整理 §4.3） ---------- */
@@ -137,31 +150,34 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   will-change: transform, opacity;
 }
 .floater.hidden { display: none; }
+/* 収穫数字は 32px（SAK-88 §5.1：主要数字の下限。収穫の瞬間だけダメージ数字より大きく跳ねる） */
 .floater.kind-normal {
-  font-size: 20px; color: #ffffff;
+  font-size: 32px; color: #ffffff;
   text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
 }
+/* 会心の収穫は 32px・朱赤＋「会心」の文字併記（SAK-88 §5.1。金は金カニとフィーバーだけ） */
 .floater.kind-crit {
-  font-size: 34px; color: #f2a007;
-  text-shadow: 0 0 4px #fffbee, 2px 0 0 #7a5200, -2px 0 0 #7a5200, 0 2px 0 #7a5200, 0 -2px 0 #7a5200;
+  font-size: 32px; color: #e6392b;
+  text-shadow: 0 0 4px #fffbee, 2px 0 0 #7a1f16, -2px 0 0 #7a1f16, 0 2px 0 #7a1f16, 0 -2px 0 #7a1f16;
 }
 .floater.kind-agg {
-  font-size: 20px; color: #ffffff;
+  font-size: 28px; color: #ffffff;
   text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
 }
-.floater-chain { font-size: 17px; }
+.floater-chain { font-size: 19px; }
 .floater.kind-auto {
   font-size: 17px; color: #1d3557;
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 8px rgba(255, 251, 238, 0.75);
 }
-/* ダメージ数字（SAK-82 §3.3）：収穫ドパ（20px）より小さい格で区別する。プールは共有 */
+/* ダメージ数字（SAK-88 §5.1）：26px・太字に格上げ。因果の順序（削る→倒れる）どおり、
+   ダメージが先に・大きく見える側にする。プールは収穫数字と共有 */
 .floater.kind-dmg {
-  font-size: 15px; color: #ffffff;
+  font-size: 26px; color: #ffffff;
   text-shadow: 0 0 2px #1d3557, 1px 0 0 #1d3557, -1px 0 0 #1d3557, 0 1px 0 #1d3557, 0 -1px 0 #1d3557;
 }
 .floater.kind-dmgcrit {
-  font-size: 22px; color: #f2a007;
-  text-shadow: 0 0 3px #fffbee, 1px 0 0 #7a5200, -1px 0 0 #7a5200, 0 1px 0 #7a5200, 0 -1px 0 #7a5200;
+  font-size: 26px; color: #e6392b;
+  text-shadow: 0 0 3px #fffbee, 1px 0 0 #7a1f16, -1px 0 0 #7a1f16, 0 1px 0 #7a1f16, 0 -1px 0 #7a1f16;
 }
 
 /* ---------- お知らせ：上から下がる木の札（影は付けない） ---------- */
@@ -187,8 +203,12 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   min-height: 28px; padding: 3px 10px;
   display: flex; align-items: center;
 }
-/* ラン中は下端16pxの帯に収める（ラン中は暖簾ボタンが出ないので重ならない） */
-body.in-run #feed { bottom: calc(16px + env(safe-area-inset-bottom)); }
+/* ラン中は画面下端いっぱいの実況帯にする（デザイン画像 S1 の配置。ラン中は暖簾ボタンが出ないので重ならない） */
+body.in-run #feed {
+  left: 0; right: 0; width: auto;
+  bottom: 0; min-height: 36px;
+  padding: 5px 16px calc(5px + env(safe-area-inset-bottom));
+}
 .feed-item {
   font-size: 14px; font-weight: 700; color: #ffffff; line-height: 1.35;
 }
