@@ -304,6 +304,10 @@ function nodeUnlocked(n) {
 function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.50, nodeLv(n.id))) * 100; }
 function prestigeMult() { return 1 + S.stones * 0.25; } // 永久倍率（価値側。§3.9）
 function fireMult() { return 1 + S.stones * 0.25; }     // 火力倍率（§3.3・§3.9。SAK-87：転生石を火力にも効かせる）
+/* 転生石の算定（§3.9）：式の値＝保有すべき石の総数。のれん分けの実行条件は増分が1以上で、
+   実行時に受け取るのは増分、保有石は式の値に更新される（SAK-86 B4 の取得規則） */
+function prestigeStoneTotal() { return Math.floor(Math.sqrt((S ? S.totalDopa : 0) / 100000)); }
+function prestigeGain() { return S ? Math.max(0, prestigeStoneTotal() - S.stones) : 0; }
 /* タップダメージ（§3.3）：(1＋2×握力Lv)×火力倍率。R2 火力軸完成で全ダメージ +10% が
    ここに乗り、爆発・自動はタップダメージ経由で連動する（§3.7） */
 function tapDamage() {
@@ -336,17 +340,21 @@ function critChance() {
 }
 function critMult() { return 5; }
 function autoDamagePerSec() { return nodeLv('auto') * tapDamage() * 0.35; } // 自動DPS（§3.3）
-function goldChance() {
+/* 金カニ出現率（§3.8・§3.7）。place を差し替えて計算できる形にし、S5 配置の効果比較（前→後）でも使う */
+function goldChanceFor(place) {
   let c = 0.02 + nodeLv('gold') * 0.008;
-  if (nodeLv('nest') >= 1 && S.place.nest !== 'center') c += 0.004; // 配置（§3.7）：両端は出現率 +0.4%
+  if (nodeLv('nest') >= 1 && place !== 'center') c += 0.004; // 配置（§3.7）：両端は出現率 +0.4%
   if (run && run.daily === 'kani') c += 0.02; // 本日のおすすめ「金カニ日和」：出現率 +2%（§3.8）
   return c;
 }
-function goldLife() {
+function goldChance() { return goldChanceFor(S.place.nest); }
+/* 金カニ寿命（§3.8・§3.7）。同上 */
+function goldLifeFor(place) {
   let life = 13;
-  if (nodeLv('nest') >= 1) life += (S.place.nest === 'center' ? 1.5 : 0.75) * nodeLv('nest'); // 配置（§3.7）：中央は素直、両端は半分
+  if (nodeLv('nest') >= 1) life += (place === 'center' ? 1.5 : 0.75) * nodeLv('nest'); // 配置（§3.7）：中央は素直、両端は半分
   return life;
 }
+function goldLife() { return goldLifeFor(S.place.nest); }
 function feverMultBase() { return 3 + nodeLv('fever') * 0.5; }
 function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
 /* フィーバー発動の連鎖数（§3.3。SAK-85 で 25→20）。
@@ -1460,7 +1468,7 @@ let bossObj = null;
 function nowSec() { return performance.now() / 1000; }
 /* ================= セッション型の骨格（SESSION_SPEC §1・§2・§5・§6） =================
    1ラン＝屋台の1営業日。ラン中は phase='run'、精算・ボードの間は phase='settle'。
-   転生（のれん分け）は第2期。ここでは実装しない（§6.4・§9） */
+   転生（のれん分け）は SAK-82 §3.9 の式で I-11 に実装済み（S8 事務所／S9 確認） */
 const KD_FAST = new URLSearchParams(location.search).has('fast'); // ?fast=1：ラン時間を1/4にして検品を速く回す（通常プレイには影響しない）
 let phase = 'settle';
 let run = null;         // ラン中の状態（§2.3：毎ラン初期化される）
@@ -1533,14 +1541,15 @@ function groupSize() {
    配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒。
    本日のおすすめ「豊漁」の日はさらに ×0.8 で下限は 1.68秒。
    おすすめの抽選は startRun の drawDaily（§3.8。I-5 で実装） */
-function refillInterval() {
+function refillIntervalFor(place) {
   let iv = REFILL_BASE;
   const sl = nodeLv('spring');
-  if (sl > 0) iv *= 1 - (S.place.spring === 'center' ? 0.05 : 0.025) * sl;
+  if (sl > 0) iv *= 1 - (place === 'center' ? 0.05 : 0.025) * sl;
   const houjou = !!(run && run.daily === 'houjou');
   if (houjou) iv *= 0.8;
   return Math.max(iv, houjou ? REFILL_FLOOR_HOUJOU : REFILL_FLOOR);
 }
+function refillInterval() { return refillIntervalFor(S.place.spring); }
 /* 補充が生きているか（§3.2）：ラストオーダーでは補充チェックを止める。
    呼び込みの声（beckon）所持時は、ラストオーダー中も後半値までの補充を続ける */
 function refillActive() {
@@ -1726,6 +1735,8 @@ function endRun() {
   if (newScale > S.scale) {
     S.scale = newScale;
     S.newSpeciesReserve = SPECIES.filter((sp) => sp.stage === newScale).map((sp) => sp.id);
+    // S2 結果札（規模）は精算を閉じた直後に出す（§4.4）。ここでは保留だけ立てる
+    pendingScaleCard = { stage: newScale, name: stageDef(newScale).name };
   }
   let newBest = false, nearMiss = 0;
   if (!S.best || total > S.best.dopa) { S.best = { dopa: total, day: r.day }; newBest = true; }
@@ -1850,13 +1861,27 @@ function renderSettlement() {
     acts.innerHTML =
       '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ（営業 ' + (S.runCount + 1) + '日目）</button>' +
       '<button type="button" class="tag-btn" id="btn-to-board">屋台ボードへ</button>';
-    document.getElementById('btn-to-board').addEventListener('click', () => switchSheetTab('board'));
-    document.getElementById('btn-next-run').addEventListener('click', startRun);
+    /* 精算からの退出は2つとも、規模が上がった日は S2 結果札を挟んでから進む（§4.4）。
+       札が消えたら本来の遷移（ボード／次の営業日）を実行する */
+    document.getElementById('btn-to-board').addEventListener('click', () => {
+      if (pendingScaleCard) { closeSheet(); showScaleCard(() => openSheet('board')); }
+      else switchSheetTab('board');
+    });
+    document.getElementById('btn-next-run').addEventListener('click', () => {
+      if (pendingScaleCard) { closeSheet(); showScaleCard(() => startRun()); }
+      else startRun();
+    });
     acts.classList.toggle('hidden', sheetTab !== 'settle');
   }
 }
 const SHEET_TITLES = { board: '屋台ボード', dex: 'カニ図鑑', ach: '実績', office: '事務所', settle: '屋台の奥' };
 function switchSheetTab(name) {
+  // 精算ビューから別タブへ移る時も、規模が上がった日は S2 結果札を挟む（§4.4）
+  if (name !== 'settle' && sheetTab === 'settle' && pendingScaleCard) {
+    closeSheet();
+    showScaleCard(() => openSheet(name));
+    return;
+  }
   sheetTab = name;
   document.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
@@ -1875,6 +1900,12 @@ function switchSheetTab(name) {
     renderBoard();
   }
   if (name === 'dex') renderDex();
+  if (name === 'office') {
+    // 事務所へ入る時は本体側（S9 の子画面は閉じた状態）から出す
+    document.getElementById('prestige-view').classList.add('hidden');
+    document.getElementById('office-main').classList.remove('hidden');
+    renderOffice();
+  }
   if (name === 'settle') renderSettlement();
   refreshDexBadge();
 }
@@ -2155,12 +2186,20 @@ function showFeverBanner() {
   const seq = ++bannerSeq;
   setTimeout(() => { if (seq === bannerSeq) el.classList.add('hidden'); }, 2000);
 }
-// 専用画面：ボス撃破と転生の結果だけ（§0・§3）。2.2秒で自動消去、0.8秒後からはタップで消せる
-function showEventScreen(title, main, sub) {
+// 専用画面：ボス撃破と転生の結果だけ（§0・§3）。2.2秒で自動消去、0.8秒後からはタップで消せる。
+// onDone は消去の瞬間に1回だけ呼ばれる（S2 の後の遷移：規模→シート、のれん分け→S8 をつなぐため）
+let eventOnDone = null;
+function fireEventDone() {
+  const cb = eventOnDone;
+  eventOnDone = null;
+  if (cb) cb();
+}
+function showEventScreen(title, main, sub, onDone) {
   const el = document.getElementById('event-screen');
   document.getElementById('event-title').textContent = title;
   document.getElementById('event-main').textContent = main;
   document.getElementById('event-sub').textContent = sub || '';
+  eventOnDone = onDone || null;
   // 格下のチャンネルはこの瞬間に全部落とす
   bannerSeq++; document.getElementById('fever-banner').classList.add('hidden'); bannerUntil = 0;
   hideNotice();
@@ -2169,7 +2208,7 @@ function showEventScreen(title, main, sub) {
   eventShownAt = nowSec();
   eventUntil = eventShownAt + 2.2;
   const seq = ++eventSeq;
-  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; document.body.classList.remove('event-on'); } }, 2200);
+  setTimeout(() => { if (seq === eventSeq) { el.classList.add('hidden'); eventUntil = 0; document.body.classList.remove('event-on'); fireEventDone(); } }, 2200);
 }
 function dismissEventScreen() {
   if (!eventActive()) return;
@@ -2178,6 +2217,25 @@ function dismissEventScreen() {
   eventUntil = 0;
   document.getElementById('event-screen').classList.add('hidden');
   document.body.classList.remove('event-on');
+  fireEventDone();
+}
+
+/* ---------- S2 結果札（規模段階の上昇。§4.4・§4.8） ----------
+   規模段階は精算の確定で上がるが、札そのものは精算（S3）を閉じた直後に出す。
+   精算ビューの退出（ボードへ／次の営業日へ／シートを閉じる）で pending を消費し、
+   札が消えたら本来の遷移先へ進む */
+let pendingScaleCard = null; // { stage, name }
+const SCALE_CARD_SUB = {
+  2: '木の囲いができて、生簀が2つに増えました。',
+  3: '柵と浮きの列、桟橋ができました。養殖場らしくなってきました。',
+  4: '大きな生簀と作業小屋が建ちました。人の営みが見える養殖場です。',
+  5: '「カニ水産」の看板が上がりました。屋台の屋号と世界の規模が一致する到達点です。',
+};
+function showScaleCard(next) {
+  const card = pendingScaleCard;
+  pendingScaleCard = null;
+  if (!card) { if (next) next(); return; }
+  showEventScreen('規模が上がりました', card.name, SCALE_CARD_SUB[card.stage] || '', next || null);
 }
 
 /* ---------- フローティング数字（§1）：DOMプール再利用、同時12個（低負荷8個）、寿命1.4秒 ---------- */
@@ -2474,9 +2532,9 @@ function harvestCrab(crab, source, depth) {
   hitstopUntil = Math.max(hitstopUntil, nowSec() + (wasBoss ? 0.1 : isCrit ? 0.05 : 0.03));
   if (wasBoss) {
     buzz([200, 100, 200]);
-    // ボス撃破は専用画面で見せる（§2・§3）。実報酬＋既存セリフを流用
-    showEventScreen('偉いカニが退職しました', '+' + fmtVal(gain) + 'ドパ（精算でお渡し）',
-      '速報：常務取締役カニ、退職。次の偉いカニの就任式が予定されています。');
+    // ボス撃破は専用画面で見せる（§4.4）。金額の正は精算に置き、札では「精算で計上」と明記する
+    showEventScreen('偉いカニが退職しました', '+' + fmtVal(gain) + 'ドパ',
+      '報酬は精算で計上します。速報：常務取締役カニ、退職。次の偉いカニの就任式が予定されています。');
     sfxFever(); // 既存ジングルの流用（新規合成はしない、§2）
   }
 
@@ -2537,6 +2595,11 @@ function checkAchievements() {
 function renderAchievements() {
   const box = document.getElementById('achievements');
   box.innerHTML = '';
+  // 空の時（§4.7 S7）：実績の定義が無い時はこの1行だけを出す
+  if (!ACHIEVEMENTS.length) {
+    box.innerHTML = '<div class="ach-empty">まだ承認された実績はありません。</div>';
+    return;
+  }
   ACHIEVEMENTS.forEach((a) => {
     const div = document.createElement('div');
     const unlocked = !!S.ach[a.id];
@@ -2815,6 +2878,7 @@ function renderNodePanel() {
   if (buy) buy.addEventListener('click', () => buyNode(n));
   const toPlace = el.querySelector('#btn-to-place');
   if (toPlace) toPlace.addEventListener('click', () => {
+    placeTarget = n.id; placeCandidate = null; // S5 は選んだノードの配置から開く（§4.6 の導線）
     document.getElementById('board-main').classList.add('hidden');
     document.getElementById('place-view').classList.remove('hidden');
     renderPlacement();
@@ -2934,42 +2998,93 @@ function renderDex() {
   }
 }
 
-/* 配置（§6.5）：配置ノード2種×浜の3地点の3択。変更はラン間だけ・無料・何度でも */
+/* 配置（§4.7 S5）：配置ノード2種×浜の3地点の3択。変更はラン間だけ・無料・何度でも。
+   本式化（I-11）：地点ボタンは即確定にせず「候補」として選び、効果比較（前→後）を
+   数字で見てから「ここに置く」で確定する。ドラッグは使わない */
 const PLACE_DEFS = [
   { id: 'spring', name: 'カニの湧き水', center: '中央：間隔短縮が素直に効く', side: '左右：間隔短縮は半分、その側に湧いたカニの連鎖半径 +0.3' },
   { id: 'nest',   name: '金カニの巣',   center: '中央（屋台寄り）：寿命延長が素直に効く', side: '両端：寿命延長は半分、金カニ出現率 +0.4%' },
 ];
 const PLACE_LABELS = { left: '左', center: '中央', right: '右' };
+const PLACE_POS = { left: 17, center: 50, right: 83 }; // 見取り図上のマーカー位置（%）
+let placeTarget = 'spring';   // S5 で編集中の配置物（詳細パネルの「置き場所を変える」で対象が入る）
+let placeCandidate = null;    // 未確定の候補地点（確定するまで S.place は変えない）
+/* 置き場所で変わる数字（§4.7：効果比較は前→後の形で出す）。place を差し替えて実式で計算する */
+function placeEffectLines(id, place) {
+  if (id === 'spring') {
+    return [
+      { label: '補充間隔', text: refillIntervalFor(place).toFixed(1) + '秒' },
+      { label: '連鎖半径（置いた側のカニ）', text: fmtVal(chainRadius() + (place === 'center' ? 0 : 0.3)) },
+    ];
+  }
+  return [
+    { label: '金カニ出現率', text: fmtVal(goldChanceFor(place) * 100) + '%' },
+    { label: '金カニ寿命', text: fmtVal(goldLifeFor(place)) + '秒' },
+  ];
+}
 function renderPlacement() {
   const box = document.getElementById('placement');
   if (!box) return;
-  box.innerHTML = '';
-  PLACE_DEFS.forEach((pd) => {
-    const row = document.createElement('div');
-    row.className = 'place-row';
-    if (nodeLv(pd.id) < 1) {
-      row.innerHTML = '<div class="place-name">' + pd.name + 'の置き場所</div>' +
-        '<div class="place-note">「' + pd.name + '」の木札を買うと、置き場所を選べます。</div>';
-      box.appendChild(row);
-      return;
-    }
-    let btns = '';
-    ['left', 'center', 'right'].forEach((p) => {
-      btns += '<button type="button" class="place-btn' + (S.place[pd.id] === p ? ' active' : '') + '" data-place="' + p + '">' + PLACE_LABELS[p] + '</button>';
-    });
-    const markerLeft = S.place[pd.id] === 'left' ? 17 : S.place[pd.id] === 'right' ? 83 : 50;
-    row.innerHTML = '<div class="place-name">' + pd.name + 'の置き場所</div>' +
-      '<div class="place-map"><img class="place-map-img" src="assets/parts/P15_beach_map.png" alt="浜の見取り図">' +
-      '<img class="place-marker" src="assets/parts/P15_location_marker.png" alt="" style="left:' + markerLeft + '%"></div>' +
-      '<div class="place-btns">' + btns + '</div>' +
-      '<div class="place-note">' + pd.center + '／' + pd.side + '。変更は無料です。</div>';
-    row.querySelectorAll('.place-btn').forEach((b) => {
-      b.addEventListener('click', () => {
-        S.place[pd.id] = b.dataset.place;
-        renderPlacement(); saveGame();
-      });
-    });
-    box.appendChild(row);
+  const title = document.getElementById('place-title');
+  const unlocked = PLACE_DEFS.filter((pd) => nodeLv(pd.id) >= 1);
+  if (!unlocked.length) {
+    if (title) title.textContent = '配置';
+    box.innerHTML = PLACE_DEFS.map((pd) =>
+      '<div class="place-row"><div class="place-name">' + pd.name + 'の置き場所</div>' +
+      '<div class="place-note">「' + pd.name + '」の木札を買うと、置き場所を選べます。</div></div>').join('');
+    return;
+  }
+  if (!unlocked.some((pd) => pd.id === placeTarget)) placeTarget = unlocked[0].id;
+  const pd = PLACE_DEFS.find((d) => d.id === placeTarget);
+  const cur = S.place[pd.id];
+  const cand = placeCandidate;
+  if (title) title.textContent = '配置 ― ' + pd.name;
+  // 対象の切り替え（解放済みのものだけ。未解放は注記つきで選べない）
+  let html = '<div class="place-sel">' + PLACE_DEFS.map((d) => {
+    const ok = nodeLv(d.id) >= 1;
+    return '<button type="button" class="place-sel-btn' + (d.id === placeTarget ? ' active' : '') + '"' +
+      (ok ? '' : ' disabled') + ' data-target="' + d.id + '">' + d.name +
+      (ok ? '' : '<span class="place-sel-note">木札を買うと選べます</span>') + '</button>';
+  }).join('') + '</div>';
+  // 浜の見取り図：いまの場所と候補の場所を両方マーカーで示す
+  html += '<div class="place-map"><img class="place-map-img" src="assets/parts/P15_beach_map.png" alt="浜の見取り図">' +
+    '<span class="place-pin cur" style="left:' + PLACE_POS[cur] + '%"><img class="place-marker" src="assets/parts/P15_location_marker.png" alt=""><span class="place-pin-label">いま</span></span>' +
+    (cand && cand !== cur
+      ? '<span class="place-pin cand" style="left:' + PLACE_POS[cand] + '%"><img class="place-marker" src="assets/parts/P15_location_marker.png" alt=""><span class="place-pin-label">候補</span></span>'
+      : '') +
+    '</div>';
+  // 3地点の選択ボタン：現在地と候補を文字で示す（「いま：中央／候補：左」の形）
+  html += '<div class="place-btns">' + ['left', 'center', 'right'].map((p) => {
+    const tag = p === cur ? 'いま' : (p === cand ? '候補' : '');
+    return '<button type="button" class="place-btn' + (p === cur ? ' active' : '') + (p === cand ? ' cand' : '') +
+      '" data-place="' + p + '">' + PLACE_LABELS[p] +
+      (tag ? '<span class="place-btn-tag">' + tag + '：' + PLACE_LABELS[p] + '</span>' : '') + '</button>';
+  }).join('') + '</div>';
+  // 効果比較：置き場所で変わる数字を前→後で出す。候補が無ければ現在の値だけ
+  const curLines = placeEffectLines(pd.id, cur);
+  const candLines = cand ? placeEffectLines(pd.id, cand) : curLines;
+  html += '<div class="place-cmp"><div class="place-cmp-title">置き場所で変わる数字</div>' +
+    curLines.map((l, i) => '<div class="place-cmp-row"><span>' + l.label + '</span><b>' +
+      (cand && cand !== cur ? l.text + ' → ' + candLines[i].text : l.text) + '</b></div>').join('') +
+    '<div class="place-note">' + pd.center + '／' + pd.side + '。</div></div>';
+  // 確定：候補が現在地と違う時だけ押せる。変更は無料
+  html += '<button type="button" class="tag-btn place-confirm" id="btn-place-confirm"' +
+    (cand && cand !== cur ? '' : ' disabled') + '>ここに置く</button>' +
+    '<div class="place-note">変更は無料です。置き場所は営業の合間に何度でも変えられます。</div>';
+  box.innerHTML = html;
+  box.querySelectorAll('.place-sel-btn').forEach((b) => {
+    b.addEventListener('click', () => { placeTarget = b.dataset.target; placeCandidate = null; renderPlacement(); });
+  });
+  box.querySelectorAll('.place-btn').forEach((b) => {
+    b.addEventListener('click', () => { placeCandidate = b.dataset.place; renderPlacement(); });
+  });
+  const confirmBtn = box.querySelector('#btn-place-confirm');
+  if (confirmBtn) confirmBtn.addEventListener('click', () => {
+    if (!placeCandidate || placeCandidate === S.place[pd.id]) return;
+    S.place[pd.id] = placeCandidate;
+    placeCandidate = null;
+    saveGame();
+    renderPlacement(); renderBoard(); updateUI(); // 盤面側の実効値（補充間隔など）も新しい置き場所で読み直す
   });
 }
 
@@ -3018,8 +3133,6 @@ function updateUI() {
   } else {
     pill.classList.add('hidden');
   }
-  const pn = document.getElementById('prestige-note');
-  if (pn) pn.textContent = 'のれん分けは準備中です（I-11）。転生石 ' + S.stones + ' 個 ／ 永久倍率 ×' + fmtVal(prestigeMult()) + ' ／ 火力倍率 ×' + fmtVal(fireMult());
   updateMilestoneBoard(false);
   updateFestival();
 }
@@ -3087,9 +3200,107 @@ function autoWorkerTick(realDt) {
      harvestCrab が対象のカニの位置にそのまま出す（source 'auto' の帰属と一致させる） */
 }
 
+/* ================= S8 事務所／S9 のれん分け確認（§4.7・§3.9・§5.3。I-11） =================
+   S8 は「店の記録を読む場所」：記録の要約1ブロック＋設定＋のれん分けの入口＋出典。
+   のれん分けの入口は、前提（受け取れる転生石が1以上）に届いていない時は自体を出さない */
+function renderOffice() {
+  const sum = document.getElementById('office-summary');
+  if (sum) {
+    sum.innerHTML = '<div class="office-sum-title">店の記録</div>' +
+      '<div class="office-sum-grid">' +
+      '<div><span>累計収穫数</span><b>' + fmtInt(S.totalHarvest) + '匹</b></div>' +
+      '<div><span>営業日数</span><b>' + fmtInt(S.runCount) + '日</b></div>' +
+      '<div><span>規模段階</span><b>' + stageDef(S.scale).name + '</b></div>' +
+      '<div><span>図鑑の発見</span><b>' + dexDiscoveredCount() + '／20</b></div>' +
+      '<div><span>転生石</span><b>' + fmtInt(S.stones) + '個</b></div>' +
+      '<div><span>累計ドパ</span><b>' + fmtVal(Math.floor(S.totalDopa)) + 'ドパ</b></div>' +
+      '</div>';
+  }
+  const gain = prestigeGain();
+  const row = document.getElementById('prestige-row');
+  if (row) row.classList.toggle('hidden', gain < 1);
+  const pn = document.getElementById('prestige-note');
+  if (pn) pn.textContent = gain >= 1
+    ? 'のれん分けで転生石 +' + gain + ' 個を受け取れます。永久倍率 ×' + fmtVal(prestigeMult()) + ' → ×' + fmtVal(1 + prestigeStoneTotal() * 0.25) + '。'
+    : '';
+}
+
+/* S9 のれん分け確認（二段）：一段目は「変わるもの／残るもの」と受け取る石・倍率の前→後、
+   二段目は要点だけを再確認してから実行する。OSのダイアログは使わない（§3.9・§4.7） */
+let prestigeStep = 1;
+function openPrestigeView() {
+  if (prestigeGain() < 1) return; // 前提に届いていない時は入口自体が出ていない（renderOffice）。防御的にも止める
+  prestigeStep = 1;
+  document.getElementById('office-main').classList.add('hidden');
+  document.getElementById('prestige-view').classList.remove('hidden');
+  renderPrestige();
+}
+function closePrestigeView() {
+  document.getElementById('prestige-view').classList.add('hidden');
+  document.getElementById('office-main').classList.remove('hidden');
+  renderOffice();
+}
+function renderPrestige() {
+  const box = document.getElementById('prestige-body');
+  if (!box) return;
+  const gain = prestigeGain();
+  const total = prestigeStoneTotal();
+  const multAfter = 1 + total * 0.25;
+  if (prestigeStep === 1) {
+    box.innerHTML =
+      '<div class="prestige-head">のれん分け</div>' +
+      '<div class="prestige-block"><div class="prestige-block-title">変わるもの</div>' +
+      '<div>屋台ボードの育ち：全ノードが Lv.0 に戻ります</div>' +
+      '<div>お金：' + fmtInt(S.money) + '円 → 0円</div>' +
+      '<div>祭りランク：' + S.rank + ' → 1</div></div>' +
+      '<div class="prestige-block"><div class="prestige-block-title">残るもの</div>' +
+      '<div>規模段階：' + stageDef(S.scale).name + '（そのまま）</div>' +
+      '<div>カニ図鑑：発見 ' + dexDiscoveredCount() + '／20（そのまま）</div>' +
+      '<div>累計収穫数 ' + fmtInt(S.totalHarvest) + '匹 ／ 累計ドパ ' + fmtVal(Math.floor(S.totalDopa)) + 'ドパ ／ 実績（そのまま）</div>' +
+      '<div>転生石：' + fmtInt(S.stones) + '個 → ' + fmtInt(total) + '個</div></div>' +
+      '<div class="prestige-gain">受け取る転生石 +' + gain + '個</div>' +
+      '<div class="prestige-mult">永久倍率 ×' + fmtVal(prestigeMult()) + ' → ×' + fmtVal(multAfter) + '（収穫ドパに乗ります）</div>' +
+      '<div class="prestige-mult">火力倍率 ×' + fmtVal(fireMult()) + ' → ×' + fmtVal(multAfter) + '（タップ火力に乗ります）</div>' +
+      '<button type="button" class="tag-btn" id="btn-prestige-next">確認へ進む</button>' +
+      '<button type="button" class="tag-btn prestige-cancel" id="btn-prestige-cancel">やめる</button>';
+    const next = box.querySelector('#btn-prestige-next');
+    if (next) next.addEventListener('click', () => { prestigeStep = 2; renderPrestige(); });
+    const cancel = box.querySelector('#btn-prestige-cancel');
+    if (cancel) cancel.addEventListener('click', closePrestigeView);
+  } else {
+    box.innerHTML =
+      '<div class="prestige-head">のれん分け ― 最終確認</div>' +
+      '<div class="prestige-block"><div>転生石 +' + gain + '個（合計 ' + fmtInt(total) + '個）を受け取ります。</div>' +
+      '<div>永久倍率 ×' + fmtVal(multAfter) + ' ／ 火力倍率 ×' + fmtVal(multAfter) + ' になります。</div>' +
+      '<div>屋台ボード・お金・祭りランクは最初からです。規模段階と図鑑は残ります。</div></div>' +
+      '<button type="button" class="tag-btn prestige-do" id="btn-prestige-do">のれん分けする</button>' +
+      '<button type="button" class="tag-btn prestige-cancel" id="btn-prestige-cancel2">取消</button>';
+    const exec = box.querySelector('#btn-prestige-do');
+    if (exec) exec.addEventListener('click', doPrestige);
+    const cancel2 = box.querySelector('#btn-prestige-cancel2');
+    if (cancel2) cancel2.addEventListener('click', closePrestigeView);
+  }
+}
+/* のれん分けの実行（§3.9・§5.3）：石は式の値に更新し、リセット範囲だけを初期値へ戻す。
+   規模段階・図鑑・累計記録・実績・配置の解放状態は保持する。実行後は S2 結果札 → S8 */
 function doPrestige() {
-  // のれん分け（転生）は第2期（SESSION_SPEC §6.4・§9）。式と置き場所は仕様に固定済みで、実行だけを止める
-  notice('のれん分けは準備中です。屋台はまだ1軒です。', 3200);
+  const gain = prestigeGain();
+  if (gain < 1) return;
+  const multBefore = prestigeMult();
+  S.stones = prestigeStoneTotal();
+  const multAfter = prestigeMult();
+  S.board = defaultBoard();
+  S.money = 0;
+  S.rank = 1;
+  boardSel = 'power'; buyFlash = null; placeCandidate = null;
+  checkAchievements(); // 「生まれ直したカニ」（転生石1以上）の承認は次の精算に集約される（§3.10）
+  saveGame();
+  renderBoard(); renderPlacement(); renderAchievements(); updateUI();
+  closePrestigeView();
+  closeSheet();
+  showEventScreen('のれん分けしました', '転生石 +' + gain,
+    '永久倍率 ×' + fmtVal(multBefore) + ' → ×' + fmtVal(multAfter) + '。火力倍率も ×' + fmtVal(multAfter) + ' に上がりました。規模段階と図鑑はそのままです。',
+    () => openSheet('office'));
 }
 
 // ================= 入力（タップ→数字を必ず通す） =================
@@ -3456,7 +3667,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-8\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-11\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3600,7 +3811,11 @@ async function init() {
   // 暖簾シートの開閉と、シート内の切り替え
   const sheet = document.getElementById('sheet');
   document.getElementById('sheet-open').addEventListener('click', () => openSheet('board')); // 初期選択は屋台ボード（UI整理 §4.2）
-  document.getElementById('sheet-close').addEventListener('click', closeSheet);
+  document.getElementById('sheet-close').addEventListener('click', () => {
+    // 精算ビューから浜へ戻る時も、規模が上がった日は S2 結果札を出す（§4.4。遷移先は浜のまま）
+    if (sheetTab === 'settle' && pendingScaleCard) { closeSheet(); showScaleCard(null); }
+    else closeSheet();
+  });
   document.querySelectorAll('.sheet-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
   });
@@ -3630,7 +3845,8 @@ async function init() {
     if (document.fullscreenElement) document.exitFullscreen();
     else if (el.requestFullscreen) el.requestFullscreen();
   });
-  document.getElementById('btn-prestige').addEventListener('click', doPrestige);
+  document.getElementById('btn-prestige').addEventListener('click', openPrestigeView);
+  document.getElementById('btn-prestige-back').addEventListener('click', closePrestigeView);
   let wipeArmed = false;
   document.getElementById('btn-wipe').addEventListener('click', async (ev) => {
     if (!wipeArmed) { wipeArmed = true; ev.target.textContent = '本当に消しますか？（もう1回押す）'; setTimeout(() => { wipeArmed = false; ev.target.textContent = '記録を全部消す'; }, 3500); return; }
@@ -3640,7 +3856,7 @@ async function init() {
     chain = 0; buff = null; feverUntil = 0;
     run = null; phase = 'settle'; lastSummary = null; pendingAch = [];
     syncAutoWorker();
-    renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); updateUI();
+    renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); renderOffice(); updateUI();
     openSheet('board');
     notice('記録を消しました。カニたちは何事もなかった顔をしています。');
   });
@@ -3661,7 +3877,7 @@ async function init() {
     dismissEventScreen();
   });
 
-  renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); updateUI();
+  renderBoard(); renderPlacement(); renderSettlement(); renderAchievements(); renderOffice(); updateUI();
   // 異常終了（精算前に閉じた）の復旧（§8）：notice 1行だけ出し、ペナルティは足さない
   if (S.lastRun && S.lastRun.interrupted) {
     S.lastRun = null;

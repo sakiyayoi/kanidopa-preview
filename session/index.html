@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=80">
+<link rel="stylesheet" href="style.css?v=81">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -95,7 +95,7 @@
         <!-- S5 配置はボードの子画面（§4.7）：詳細パネルの「置き場所を変える」からだけ入る -->
         <div id="place-view" class="hidden">
           <button id="btn-place-back" type="button">盤面に戻る</button>
-          <div class="branch-title">配置</div>
+          <div class="branch-title" id="place-title">配置</div>
           <div id="placement"></div>
         </div>
       </section>
@@ -108,26 +108,36 @@
         <div id="achievements"></div>
       </section>
       <section class="tab-page hidden" id="tab-office">
-        <div class="tag-row">
-          <button id="btn-prestige" class="tag-btn" type="button">のれん分け（転生）</button>
-          <div class="tag-note" id="prestige-note">のれん分けは準備中です（第2期）</div>
+        <!-- S8 事務所（SAK-82 §4.7）：記録の要約＋設定＋のれん分けの入口＋出典。
+             のれん分けの入口は、前提（受け取れる転生石1以上）に届いていない時は出さない -->
+        <div id="office-main">
+          <div id="office-summary"></div>
+          <div class="tag-row" id="prestige-row">
+            <button id="btn-prestige" class="tag-btn" type="button">のれん分け（転生）</button>
+            <div class="tag-note" id="prestige-note"></div>
+          </div>
+          <div class="tag-row tag-settings">
+            <button id="btn-mute" class="tag-btn small" type="button">音：オン</button>
+            <label class="vol-label">音量 <input type="range" id="vol" min="0" max="100" value="32"></label>
+            <button id="btn-shake" class="tag-btn small" type="button">揺れ：ふつう</button>
+            <button id="btn-full" class="tag-btn small" type="button">全画面</button>
+          </div>
+          <div class="tag-row">
+            <button id="btn-wipe" class="tag-btn small danger" type="button">記録を全部消す</button>
+            <div class="tag-note" id="save-state">保存：未保存</div>
+          </div>
+          <div class="tag-row">
+            <div class="menu-title">屋台のメニュー</div>
+            <div class="tag-note">カニ汁 300円 ／ 甲羅磨き 500円 ／ 会議場はこちら（参加費は横歩き1回分）／ 本日のおすすめ：何もしていないカニの観察（無料）</div>
+          </div>
+          <div class="tag-row credit-row">
+            <div class="tag-note">カニの3Dモデル："Crab" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0 ／ assets/SOURCE.md に出典と検証結果</div>
+          </div>
         </div>
-        <div class="tag-row tag-settings">
-          <button id="btn-mute" class="tag-btn small" type="button">音：オン</button>
-          <label class="vol-label">音量 <input type="range" id="vol" min="0" max="100" value="32"></label>
-          <button id="btn-shake" class="tag-btn small" type="button">揺れ：ふつう</button>
-          <button id="btn-full" class="tag-btn small" type="button">全画面</button>
-        </div>
-        <div class="tag-row">
-          <button id="btn-wipe" class="tag-btn small danger" type="button">記録を全部消す</button>
-          <div class="tag-note" id="save-state">保存：未保存</div>
-        </div>
-        <div class="tag-row">
-          <div class="menu-title">屋台のメニュー</div>
-          <div class="tag-note">カニ汁 300円 ／ 甲羅磨き 500円 ／ 会議場はこちら（参加費は横歩き1回分）／ 本日のおすすめ：何もしていないカニの観察（無料）</div>
-        </div>
-        <div class="tag-row credit-row">
-          <div class="tag-note">カニの3Dモデル："Crab" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0 ／ assets/SOURCE.md に出典と検証結果</div>
+        <!-- S9 のれん分け確認は事務所の子画面（二段確認。OSダイアログは使わない） -->
+        <div id="prestige-view" class="hidden">
+          <button id="btn-prestige-back" type="button">事務所に戻る</button>
+          <div id="prestige-body"></div>
         </div>
       </section>
     </div>

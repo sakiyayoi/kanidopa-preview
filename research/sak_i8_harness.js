@@ -23,7 +23,7 @@ global.requestAnimationFrame = () => {};
 let code = 'var run = null; // ラン状態はこのハーネスでは未使用（refillInterval の参照先だけ用意）\n';
 code += cut('function fmt(', '// ================= 設定'); // 数値表示・状態・コアモデル（式の本体）
 code += cut('/* ================= スポーンディレクター', '/* POP（湧き）演出'); // REFILL定数・groupSize・refillInterval
-code += cut('function effectParts(', '/* 配置（§6.5）'); // S4/S6 の表示計算（effectParts・derivedStats・axisSummary・dexHits）
+code += cut('function effectParts(', '/* 配置（§4.7 S5）'); // S4/S6 の表示計算（effectParts・derivedStats・axisSummary・dexHits）。終端マーカーは I-11 の S5 本式化で §6.5→§4.7 に読み替え
 
 eval(code + `
 global.__api = { SPECIES, SIZE_TIERS, SCALE_STAGES, AXES, NODES, NODE_BY_ID, NODE_EDGES, SYNERGIES,
