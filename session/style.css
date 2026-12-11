@@ -76,7 +76,7 @@ body {
 #order-pill.hidden { display: none; }
 
 /* ---------- シート・専用画面の表示中は裏側を止める（UI整理 §4.3） ---------- */
-body.sheet-on #hud, body.sheet-on #feed, body.sheet-on #sheet-open, body.sheet-on #title-block, body.sheet-on #title-note { display: none; }
+body.sheet-on #hud, body.sheet-on #feed, body.sheet-on #sheet-open, body.sheet-on #title-block, body.sheet-on #title-note, body.sheet-on #title-actions { display: none; }
 body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
 #event-screen { pointer-events: auto; }
 
@@ -214,21 +214,68 @@ body.in-run #feed {
 }
 #ticker-line { transition: opacity 0.4s ease; }
 
-/* ---------- タイトル（SAK-72／フェーズ1設計 T0）：開店前の浜辺にだけ出す ---------- */
+/* ---------- タイトル S0（デザイン画像 S0 が正）：開店前の浜辺にだけ出す ---------- */
 #title-block {
-  position: absolute; top: calc(76px + env(safe-area-inset-top)); left: 0; right: 0;
-  display: flex; justify-content: center;
+  position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 0; right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 0 16px;
   pointer-events: none; z-index: 5;
 }
 #title-block.hidden { display: none; }
-#title-logo { width: min(342px, 88%); height: auto; }
+/* ロゴは画面で一番大きい文字。デザイン画像どおり、藍の墨文字で直接出す（木札ロゴの絵は使わない） */
+#title-logo-text {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: clamp(76px, 21vw, 104px); line-height: 1.05; letter-spacing: 2px;
+  color: #1d3557;
+  text-shadow: 3px 4px 0 rgba(255, 251, 238, 0.65);
+}
+/* 規模段階の旗：藍の旗に段階名（大きく）と、次の規模までの残り（小さく） */
+#title-flag {
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  background: #1d3557; color: #fffbee;
+  border-left: 7px solid #54381e;
+  padding: 8px 22px 9px 16px;
+  box-shadow: 0 3px 0 rgba(43, 28, 16, 0.35);
+}
+#title-flag-name { font-size: 21px; font-weight: 900; letter-spacing: 3px; }
+#title-flag-next { font-size: 12.5px; font-weight: 700; opacity: 0.92; font-variant-numeric: tabular-nums; }
+/* 仕込み中／読み込み失敗は S0 の同じ位置（旗の下）に出す状態表示 */
+#title-status {
+  font-size: 14px; font-weight: 700; color: #1d3557;
+  background: rgba(255, 251, 238, 0.88); padding: 6px 14px;
+}
+#title-status.hidden { display: none; }
 #title-note {
-  position: absolute; top: min(612px, 74vh); left: 16px; right: 16px;
+  position: absolute; bottom: calc(172px + env(safe-area-inset-bottom)); left: 16px; right: 16px;
   text-align: center; font-size: 16px; font-weight: 700; color: #1d3557;
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 10px rgba(255, 251, 238, 0.7);
   pointer-events: none; z-index: 5;
 }
 #title-note.hidden { display: none; }
+/* タイトル表示中はティッカー帯をボタンと案内文の上へ逃がす */
+body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
+/* S0 のボタン：主「開店する」を大きく下部に、副「屋台ボードへ」はその下に小さく（デザイン画像 S0） */
+#title-actions {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6;
+  width: min(92%, 430px);
+  display: flex; flex-direction: column; gap: 10px;
+}
+#title-actions.hidden { display: none; }
+#btn-title-start {
+  height: 78px; min-height: 78px;
+  font-family: inherit; font-size: 27px; font-weight: 900; letter-spacing: 3px;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_open_shop.png") center / 100% 100% no-repeat;
+}
+#btn-title-start:active { background-image: url("assets/parts/P04_open_shop_pressed.png"); }
+#btn-title-board {
+  height: 52px; min-height: 52px;
+  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 1px;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;
+}
+#btn-title-board:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
 
 /* ---------- 横向き案内 ---------- */
 #rotate-hint {
@@ -284,6 +331,9 @@ body.in-run #feed {
   background: url("assets/parts/P02_noren_closed.png") center / 100% 100% no-repeat;
 }
 #sheet.view-settle #sheet-noren { display: none; }
+/* S3 は帳面1枚で完結させる（デザイン画像 S3）：シートの見出しとタブは精算ビューでは出さない。
+   退出は下部固定の2ボタン（屋台ボードへ／次の営業日へ）が担う */
+#sheet.view-settle #sheet-head, #sheet.view-settle #sheet-tabs { display: none; }
 #sheet-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 16px 4px;
@@ -471,6 +521,12 @@ body.in-run #feed {
   margin: 16px 0 10px; padding: 7px 20px 9px;
   background: url("assets/parts/P13_branch_sign.png") center / 100% 100% no-repeat;
 }
+/* S3 精算（SAK-82 §4.5・デザイン画像 S3）：帳面の題→注文結果→総評→内訳→補助行→合計・換算の順 */
+.settle-head {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 28px; font-weight: 800; letter-spacing: 3px; color: #2b1c10;
+}
+.settle-day { font-size: 14px; font-weight: 700; color: #2b1c10; margin: 2px 0 12px; font-variant-numeric: tabular-nums; }
 .settle-order { font-size: 17px; font-weight: 900; color: #2b1c10; line-height: 1.5; }
 .settle-stamp {
   display: inline-block; font-size: 13px; font-weight: 900; color: #1d3557;
@@ -481,23 +537,35 @@ body.in-run #feed {
 .settle-note { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 6px; }
 .settle-verdict { font-size: 16px; font-weight: 900; color: #2b1c10; line-height: 1.55; margin: 14px 0 10px; }
 .settle-row { display: flex; align-items: baseline; gap: 8px; color: #2b1c10; margin-top: 10px; }
+/* 主役の行（最大の発生源）だけ光らせる（SAK-89：自分の行ハイライト） */
+.settle-row.top { background: rgba(29, 53, 87, 0.10); box-shadow: inset 4px 0 0 #1d3557; padding: 4px 6px 4px 10px; margin-left: -10px; }
 .settle-name { font-size: 16px; font-weight: 900; min-width: 74px; }
+/* 軸タグ（§3.4）：藍の小札に軸名。アイコン絵は S4／S6 のパーツ統合で差し込む */
+.settle-axis {
+  flex: none; font-size: 11px; font-weight: 900; color: #fffbee;
+  background: #1d3557; padding: 2px 7px; transform: translateY(-2px);
+}
 .settle-count { font-size: 13px; font-weight: 700; flex: 1; min-width: 0; }
 .settle-dopa { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; flex: none; }
 .settle-pct { font-size: 13px; font-weight: 900; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .settle-bar { height: 6px; background: url("assets/parts/P12_ratio_track.png") center / 100% 100% no-repeat; margin-top: 3px; }
 .settle-bar span { display: block; height: 100%; background: #1d3557; }
-.settle-total-label {
-  font-size: 14px; font-weight: 900; color: #2b1c10; margin-top: 18px;
-  padding-top: 12px;
-  background: url("assets/parts/P12_total_rule.png") top left / auto 4px repeat-x;
-}
+.settle-bar.top span { background: #d43d24; }
+/* 補助行（§4.5）：内訳の下に小さく、その日の裏付けの数字を並べる */
+.settle-aux { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.6; margin-top: 14px; font-variant-numeric: tabular-nums; }
 .settle-total {
   font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
   font-size: 36px; font-weight: 800; color: #2b1c10; font-variant-numeric: tabular-nums;
+  margin-top: 18px; padding-top: 12px;
+  background: url("assets/parts/P12_total_rule.png") top left / auto 4px repeat-x;
 }
-.settle-arrow { font-size: 15px; font-weight: 900; color: #2b1c10; margin: 4px 0; }
-.settle-yp { font-size: 24px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
+.settle-arrow { font-size: 18px; font-weight: 900; color: #2b1c10; margin: 4px 0; }
+.settle-yp { font-size: 32px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
+/* 発見の承認の藍の印（§4.5） */
+.settle-dex-mark {
+  display: inline-block; font-size: 11px; font-weight: 900; color: #fffbee;
+  background: #1d3557; padding: 2px 7px; margin-right: 6px; transform: rotate(-3deg);
+}
 .settle-best { font-size: 15px; font-weight: 900; color: #2b1c10; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .settle-ach-title { font-size: 16px; font-weight: 900; color: #2b1c10; margin-top: 16px; }
 .settle-ach { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 4px; }

@@ -182,6 +182,15 @@ function dexDiscoveredCount() {
   if (!S || !S.dex) return 0;
   return Object.keys(S.dex).filter((k) => S.dex[k].found).length;
 }
+/* 図鑑キーの表示名（精算の発見承認・最大個体の表記用）。大きさ段階は通常以外だけ併記する */
+function dexLabel(key) {
+  if (key === 'gold') return '金カニ';
+  if (key === 'boss') return '偉いカニ';
+  const parts = key.split(':');
+  const sp = SPECIES_BY_ID[parts[0]];
+  const tier = TIER_BY_ID[parts[1]];
+  return (sp ? sp.name : key) + (tier && tier.id !== 'normal' ? '（' + tier.name + '）' : '');
+}
 /* 収集軸の完成判定（R2・§3.7）：収集軸の全ノード Lv.1+ で図鑑ボーナスの単価が +1.5% になる。
    収集軸は 目利きの目（appraise）／新種の気配（newsign）／偉いカニ対策班（boss）／図鑑の棚（shelf）。
    appraise／newsign／shelf の購入UIは I-8 のため、それまでは boss 単独では完成しない */
@@ -1563,6 +1572,7 @@ function freshRunState() {
 function runTotalDopa() { return S ? S.dopa + (run ? run.src.boss : 0) : 0; } // ボス報酬は精算計上なので S.dopa の外にある
 function startRun() {
   run = freshRunState();
+  run.popsAtStart = kdStats.pops; // 精算の補助行「本日湧いたカニ」の算定用（表示だけに使う）
   S.runCount++;
   run.day = S.runCount;
   run.order.target = orderTarget();
@@ -1597,13 +1607,13 @@ function startRun() {
   updateUI(); saveGame();
 }
 const SRC_DEFS = [
-  { id: 'tap',   name: 'タップ',     count: (r) => '処理 ' + r.srcCount.tapPopped + '匹' },
-  { id: 'crit',  name: '会心',       count: (r) => '会心 ' + r.srcCount.critHits + '回' },
-  { id: 'chain', name: '連鎖',       count: (r) => '連鎖 ' + r.srcCount.chainPopped + '匹（最大' + r.maxChain + '連鎖）' },
-  { id: 'fever', name: 'フィーバー', count: (r) => '開会 ' + r.srcCount.feverRuns + '回' },
-  { id: 'auto',  name: '自動係',     count: (r) => '稼働 ' + Math.floor(r.srcCount.autoSec) + '秒' },
-  { id: 'gold',  name: '金カニ',     count: (r) => '出現 ' + r.srcCount.goldSeen + '回' },
-  { id: 'boss',  name: 'ボス撃破',   count: (r) => r.bossResult || '来店なし' },
+  { id: 'tap',   name: 'タップ',     axis: '火力', count: (r) => '処理 ' + r.srcCount.tapPopped + '匹' },
+  { id: 'crit',  name: '会心',       axis: '火力', count: (r) => '会心 ' + r.srcCount.critHits + '回' },
+  { id: 'chain', name: '連鎖',       axis: '火力', count: (r) => '連鎖 ' + r.srcCount.chainPopped + '匹（最大' + r.maxChain + '連鎖）' },
+  { id: 'fever', name: 'フィーバー', axis: null,   count: (r) => '開会 ' + r.srcCount.feverRuns + '回' },
+  { id: 'auto',  name: '自動係',     axis: '火力', count: (r) => '稼働 ' + Math.floor(r.srcCount.autoSec) + '秒' },
+  { id: 'gold',  name: '金カニ',     axis: '効率', count: (r) => '出現 ' + r.srcCount.goldSeen + '回' },
+  { id: 'boss',  name: 'ボス撃破',   axis: '収集', count: (r) => r.bossResult || '来店なし' },
 ];
 function endRun() {
   if (!run) return;
@@ -1622,17 +1632,39 @@ function endRun() {
     S.rank++; // ランクは注文達成でだけ +1（§3.8）
   }
   S.money += moneyGain;
+  /* 精算の補助行に出す倍率は「その日の営業に実際に効いていた値」で読む（§4.5）。
+     図鑑ボーナスは仮記録を確定する前の発見数で数え直す。表示だけに使う値で、精算の計算には触らない */
+  const dexPctAtRun = Math.round((dexBonusMult() - 1) * 100);
+  const dexFoundAtRun = dexDiscoveredCount();
+  const nigiwaiPct = Math.round((nigiwaiMult() - 1) * 100);
+  const totalLvNow = ALL_NODE_IDS.reduce((sum, id) => sum + (S.board[id] || 0), 0);
+  const speciesFoundBefore = new Set();
+  SPECIES.forEach((sp) => {
+    if (SIZE_TIERS.some((t) => { const e = S.dex[dexKey(sp.id, t.id)]; return e && e.found; })) speciesFoundBefore.add(sp.id);
+  });
+  if (S.dex.gold && S.dex.gold.found) speciesFoundBefore.add('gold');
+  if (S.dex.boss && S.dex.boss.found) speciesFoundBefore.add('boss');
   /* 永続値の確定（§3.10）：ラン中の仮加算をここで初めて S へ移す。
      あわせて規模段階を再判定し、上がったら新種の初登場を次ランへ予約する（§3.6） */
   S.totalDopa += r.provDopa;
   S.totalHarvest += r.provHarvest;
+  const newDex = []; const newSpeciesIds = new Set(); let maxCrab = null;
   Object.keys(r.provDex).forEach((k) => {
     const e = S.dex[k]; if (!e) return;
     const p = r.provDex[k];
     e.count += p.count;
     if (p.maxCm > e.maxCm) e.maxCm = p.maxCm;
-    if (p.count > 0 && !e.found) { e.found = true; if (!S.dexUnseen.includes(k)) S.dexUnseen.push(k); }
+    if (p.count > 0) {
+      if (p.maxCm > 0 && (!maxCrab || p.maxCm > maxCrab.cm)) maxCrab = { label: dexLabel(k), cm: p.maxCm }; // ボスは甲幅を持たない（cm=0）ので最大個体の候補にしない
+      if (!e.found) {
+        e.found = true; if (!S.dexUnseen.includes(k)) S.dexUnseen.push(k);
+        newDex.push(dexLabel(k)); // 発見の承認（§3.5：精算の末尾にまとめて出す）
+        const sid = (k === 'gold' || k === 'boss') ? k : k.split(':')[0];
+        if (!speciesFoundBefore.has(sid)) newSpeciesIds.add(sid);
+      }
+    }
   });
+  const prevScale = S.scale;
   const newScale = scaleStageFor(S.totalHarvest);
   if (newScale > S.scale) {
     S.scale = newScale;
@@ -1646,10 +1678,15 @@ function endRun() {
     day: r.day, total, achieved, target: r.order.target, poppedRun: r.poppedRun,
     moneyBase, moneyGain, bonusMoney, newBest, nearMiss,
     best: S.best ? { dopa: S.best.dopa, day: S.best.day } : null,
-    rows: SRC_DEFS.map((d) => ({ id: d.id, name: d.name, dopa: r.src[d.id], count: d.count(r) }))
+    rows: SRC_DEFS.map((d) => ({ id: d.id, name: d.name, axis: d.axis, dopa: r.src[d.id], count: d.count(r) }))
       .filter((row) => row.dopa > 0 || (row.id === 'boss' && r.rankAtStart >= 3)), // ゼロ行は出さない。ボス行だけランク3以上で常時（§5.1）
     ach: pendingAch.slice(),
     goldSeen: r.srcCount.goldSeen,
+    // 補助行・発見承認の表示用スナップショット（§4.5。計算には使わない）
+    spawnedRun: kdStats.pops - (r.popsAtStart || 0), harvestedRun: r.provHarvest,
+    dexPct: dexPctAtRun, dexFound: dexFoundAtRun, nigiwaiPct, totalLv: totalLvNow,
+    newDex, newSpeciesCount: newSpeciesIds.size, maxCrab,
+    scaleUp: newScale > prevScale, newScaleName: stageDef(newScale).name,
   };
   pendingAch = [];
   S.lastRun = { settled: true, day: r.day, total };
@@ -1679,13 +1716,16 @@ function renderSettlement() {
   }
   const sm = lastSummary;
   const total = sm.total;
-  // 総評の一文（§5.1）：最大の発生源を名指しする。フィーバー行は重ね数えなので主役判定からは外す
+  // 総評の一文（§4.5）：最大の発生源を名指しし、軸名を併記する。フィーバー行は重ね数えなので主役判定からは外す
   let top = null;
   sm.rows.forEach((row) => { if (row.id !== 'fever' && row.dopa > 0 && (!top || row.dopa > top.dopa)) top = row; });
   const verdict = top
-    ? '今日の主役は' + top.name + 'でした（全体の' + Math.round(top.dopa / total * 100) + '%）。'
+    ? '今日の主役は' + top.name + 'でした（全体の' + Math.round(top.dopa / total * 100) + '%・' + top.axis + '軸）。'
     : '今日は静かな浜辺でした。カニは様子を見ています。';
   let html = '';
+  // 見出し（§4.5・デザイン画像 S3）：帳面の題は墨文字、営業日数はその下に小さく
+  html += '<div class="settle-head">本日の精算</div>';
+  html += '<div class="settle-day">営業 ' + sm.day + '日目</div>';
   // 注文の結果は内訳の最上部（§5.3）
   html += '<div class="settle-order">本日の注文：カニ ' + fmtInt(sm.target) + '匹分 → 実績 ' + fmtInt(sm.poppedRun) + '匹 ／ ' +
     (sm.achieved
@@ -1697,21 +1737,35 @@ function renderSettlement() {
     html += '<div class="settle-note">本日の処理はありませんでした。</div>';
   } else {
     html += '<div class="settle-verdict">' + verdict + '</div>';
-    // 発生源の内訳行：金額の降順、比率バー付き（§5.1）。フィーバーは行にせず合計の下の注記に分離する（§5.1・2026-12-08決定）
+    /* 発生源の内訳行：金額の降順、比率バー付き（§4.5）。軸タグは §3.4 の帰属表どおり。
+       主役の行（最大の発生源）だけ光らせる（SAK-89 のお手本パターン：自分の行ハイライト）。
+       フィーバーは行にせず合計の下の注記に分離する（§5.1・2026-12-08決定） */
     sm.rows.filter((row) => row.id !== 'fever').slice().sort((a, b) => b.dopa - a.dopa).forEach((row) => {
       const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
-      html += '<div class="settle-row"><span class="settle-name">' + row.name + '</span>' +
+      const isTop = top && row.id === top.id;
+      html += '<div class="settle-row' + (isTop ? ' top' : '') + '"><span class="settle-name">' + row.name + '</span>' +
+        (row.axis ? '<span class="settle-axis">' + row.axis + '</span>' : '') +
         '<span class="settle-count">' + row.count + '</span>' +
         '<span class="settle-dopa">' + fmtVal(Math.floor(row.dopa)) + 'ドパ</span>' +
         '<span class="settle-pct">' + pct + '%</span></div>' +
-        '<div class="settle-bar"><span style="width:' + Math.max(0, Math.min(100, total > 0 ? row.dopa / total * 100 : 0)) + '%"></span></div>';
+        '<div class="settle-bar' + (isTop ? ' top' : '') + '"><span style="width:' + Math.max(0, Math.min(100, total > 0 ? row.dopa / total * 100 : 0)) + '%"></span></div>';
     });
     if (sm.goldSeen > 0) html += '<div class="settle-note">金カニバフの残りは持ち越せません。カニの都合です。</div>'; // §3.4の注記
+    // 補助行（§4.5＋SAK-88 §5.2）：式の中にだけあった倍率も、精算の数字として読める形で出す
+    html += '<div class="settle-aux">';
+    html += '<div>本日湧いたカニ ' + fmtInt(sm.spawnedRun) + '匹（うち収穫 ' + fmtInt(sm.poppedRun) + '匹）</div>';
+    html += '<div>図鑑ボーナス +' + sm.dexPct + '% 適用中（発見 ' + sm.dexFound + '／20）</div>';
+    if (sm.nigiwaiPct > 0) html += '<div>賑わい倍率 +' + sm.nigiwaiPct + '% 適用中（全ノード総Lv ' + sm.totalLv + '）</div>';
+    if (sm.harvestedRun > 0) {
+      html += '<div>本日の収穫 ' + fmtInt(sm.harvestedRun) + '匹（新種 ' + sm.newSpeciesCount + '種' +
+        (sm.maxCrab ? '・最大個体 ' + sm.maxCrab.label + ' 甲幅' + sm.maxCrab.cm.toFixed(1) + 'cm' : '') + '）</div>';
+    }
+    if (sm.scaleUp) html += '<div>規模が上がりました：' + sm.newScaleName + '</div>';
+    html += '</div>';
   }
-  // 変換の見せ方（§4.5）：合計を大きく先に → 矢印 → 出荷額は「+○○円」の獲得として
-  html += '<div class="settle-total-label">本日のドパ合計</div>';
-  html += '<div class="settle-total">' + fmtVal(Math.floor(total)) + 'ドパ</div>';
-  html += '<div class="settle-arrow">↓ 変換</div>';
+  // 変換の見せ方（§4.5）：「合計 ○ドパ → 出荷額 +○円」を画面で一番大きい列にする
+  html += '<div class="settle-total">合計 ' + fmtVal(Math.floor(total)) + 'ドパ</div>';
+  html += '<div class="settle-arrow">↓</div>';
   html += '<div class="settle-yp">出荷額 +' + fmtInt(sm.moneyGain) + '円</div>';
   if (sm.achieved) html += '<div class="settle-note">注文達成ボーナス込み（基本 ' + fmtInt(sm.moneyBase) + '円 ＋ ボーナス ' + fmtInt(sm.bonusMoney) + '円）</div>';
   // フィーバーは内訳と二重に数えず、重なり分を注記としてだけ見せる（§5.1・2026-12-08決定）
@@ -1723,6 +1777,11 @@ function renderSettlement() {
     html += '<div class="settle-best">自己ベスト ' + fmtVal(Math.floor(sm.best.dopa)) + 'ドパ（営業 ' + sm.best.day + '日目）' +
       (sm.newBest ? ' <img class="settle-stamp-img" src="assets/parts/P11_result_approved.png" alt=""><span class="settle-stamp">新記録</span>' : '') + '</div>';
     if (!sm.newBest && sm.nearMiss > 0) html += '<div class="settle-note">自己ベストまであと' + fmtInt(sm.nearMiss) + 'ドパでした。</div>';
+  }
+  // 発見の承認（§3.5・§4.5）：その日に初めて見つけたエントリーは、精算の末尾にまとめて出す（ラン中には出さない）
+  if (sm.newDex && sm.newDex.length) {
+    html += '<div class="settle-ach-title">図鑑への記録</div>';
+    sm.newDex.forEach((label) => { html += '<div class="settle-ach"><span class="settle-dex-mark">記録</span>「' + label + '」を図鑑に記録</div>'; });
   }
   if (sm.ach && sm.ach.length) {
     html += '<div class="settle-ach-title">実績の承認</div>';
@@ -1768,12 +1827,57 @@ function closeSheet() {
    SAK-76：phase は 'run' と 'settle' の2値しか取らない（精算・ボード・開店前はすべて 'settle'）。
    以前の条件は phase!=='settle' まで要求していて、成立する状態が存在せず、ロゴが常時出なかった。
    精算中はシートが開いている（sheetHidden=false）ので、判定は「シートが閉じている かつ ラン中でない」で足りる */
+/* タイトルの浜を歩くカニ（SAK-88 §5.5・デザイン画像 S0）：第一印象で「大きなカニのゲーム」だと
+   伝えるため、ランと同じスケール合成（baseScale × POPバウンス × 跳ね × 透視補正）で出す。
+   出演は通常種・通常の大きさだけ（大物バーをタイトルに出さない）。
+   経済には触らない：開店で全個体が入れ替わる（startRun が全て外す）し、
+   検品用カウンタ pops は湧いた数に数えないよう前後で戻す */
+const TITLE_CRAB_COUNT = 5;
+function ensureTitleCrabs() {
+  if (phase === 'run' || !crabProto || !S) return;
+  let n = crabs.filter((c) => c.ambient).length;
+  while (n < TITLE_CRAB_COUNT) {
+    const popsBefore = kdStats.pops;
+    const c = spawnCrab('normal', { tier: TIER_BY_ID.normal });
+    kdStats.pops = popsBefore;
+    if (!c) break;
+    c.ambient = true;
+    n++;
+  }
+}
 function refreshTitle() {
   const block = document.getElementById('title-block');
   if (!block) return;
   const sheetHidden = document.getElementById('sheet').classList.contains('hidden');
   const show = sheetHidden && phase !== 'run';
   block.classList.toggle('hidden', !show);
+  document.body.classList.toggle('title-on', show); // タイトル表示中はティッカー帯をボタンの上へ逃がす（style.css）
+  // S0 のボタン（開店する／屋台ボードへ）はタイトル表示中だけ。汎用の暖簾ボタンはこの間 引っ込める
+  const actions = document.getElementById('title-actions');
+  if (actions) actions.classList.toggle('hidden', !show);
+  const sheetOpen = document.getElementById('sheet-open');
+  if (sheetOpen) sheetOpen.classList.toggle('hidden', show || phase === 'run');
+  if (show && S) {
+    ensureTitleCrabs();
+    // 規模段階の旗（SAK-88 §2 S0）：段階名＋次の規模までの残り。最大段階では残りを出さない
+    const flagName = document.getElementById('title-flag-name');
+    const flagNext = document.getElementById('title-flag-next');
+    if (flagName) flagName.textContent = stageDef(S.scale).name;
+    if (flagNext) {
+      flagNext.textContent = S.scale < SCALE_STAGES.length
+        ? '次の規模まで あと' + fmtInt(SCALE_STAGES[S.scale].threshold - S.totalHarvest) + '匹'
+        : '最大規模です';
+    }
+    // 仕込み中／読み込み失敗は、独立画面にせず S0 の同じ位置（旗の下）に出す
+    const status = document.getElementById('title-status');
+    if (status) {
+      let st = '';
+      if (crabLoadFailed) st = 'カニが来ませんでした。通信環境を変えて開き直してください。';
+      else if (!crabProto) st = '仕込み中…';
+      status.textContent = st;
+      status.classList.toggle('hidden', !st);
+    }
+  }
   const note = document.getElementById('title-note');
   if (note) {
     let t = '';
@@ -2708,8 +2812,14 @@ function onPointerDown(ev) {
   if (ev.target && ev.target.closest && ev.target.closest('button')) return; // UIボタンのタップはカニ叩きにしない
   const crab = pickCrab(ev.clientX, ev.clientY);
   if (crab) {
-    const isCrit = Math.random() < critChance();
-    hitCrab(crab, isCrit);
+    if (phase === 'run') {
+      const isCrit = Math.random() < critChance();
+      hitCrab(crab, isCrit);
+    } else {
+      // タイトルのカニは叩いても経済に触らない（SAK-88 §5.5）。白フラッシュ＋跳ねと Snap だけ返す
+      crab.hitAt = nowSec();
+      crabPlaySnap(crab);
+    }
   } else if (phase === 'run') {
     sandPuff(ev.clientX, ev.clientY);
   }
@@ -3009,7 +3119,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build S1R\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build S0S3R\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3158,6 +3268,8 @@ async function init() {
     btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
   });
   document.getElementById('btn-start-run2').addEventListener('click', startRun);
+  document.getElementById('btn-title-start').addEventListener('click', startRun);
+  document.getElementById('btn-title-board').addEventListener('click', () => openSheet('board'));
 
   const vol = document.getElementById('vol');
   vol.value = Math.round(settings.volume * 100);
@@ -3220,8 +3332,9 @@ async function init() {
   openSheet('board'); // 起動時の初期選択は屋台ボード（UI整理 §4.2）。開店はボード下端の固定バーから
   // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
   loadCrabModel().then((ok) => {
-    if (ok) { syncAutoWorker(); } // カニは開店と同時に湧き始める（§2.3）。ラン外の浜辺には出さない
+    if (ok) { syncAutoWorker(); } // ランのカニは開店と同時に湧き始める（§2.3）
     else notice('カニの3Dモデルが読み込めませんでした。通信環境を変えて開き直してください。', 6000);
+    refreshTitle(); // モデルの着き具合で S0 の状態表示（仕込み中／失敗）と浜のカニが変わる
   });
   // ティッカーの最初の1本は既存の挨拶文（流用）
   tickerFirstLine = loaded ? 'おかえりなさい。カニ経済はあなたを待っていました。' : 'カニ水産経済研究所へようこそ。まずカニをタップしてください。それが経済です。';

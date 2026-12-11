@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=78">
+<link rel="stylesheet" href="style.css?v=79">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -39,9 +39,20 @@
     <!-- v3.2：フローティング数字のプール置き場 -->
     <div id="floaters"></div>
     <div id="feed"><div id="ticker-line" class="feed-item"></div></div>
-    <!-- タイトル（SAK-72／フェーズ1設計 T0）：開店前の浜辺にだけ出す。ロゴは固定文字入りの絵、案内文は生テキスト -->
-    <div id="title-block" class="hidden"><img id="title-logo" src="assets/parts/P03_title_logo.png" alt="カニドパ！"></div>
+    <!-- タイトル S0（デザイン画像 S0 が正）：開店前の浜辺にだけ出す。
+         ロゴは画面で一番大きい墨文字、旗は現在の規模段階（段階名＋次の規模まで）、
+         仕込み中／読み込み失敗はこの同じ位置の状態表示で出す（独立画面にしない） -->
+    <div id="title-block" class="hidden">
+      <div id="title-logo-text">カニドパ！</div>
+      <div id="title-flag"><span id="title-flag-name"></span><span id="title-flag-next"></span></div>
+      <div id="title-status" class="hidden"></div>
+    </div>
     <div id="title-note" class="hidden"></div>
+    <!-- S0 の次の一手は「開店する」1つ（SAK-88 §2）。副は屋台ボードへの導線だけ -->
+    <div id="title-actions" class="hidden">
+      <button id="btn-title-start" type="button">開店する</button>
+      <button id="btn-title-board" type="button">屋台ボードへ</button>
+    </div>
     <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
 
     <!-- 屋台の暖簾：めくると強化・実績・設定のシートが出る -->
