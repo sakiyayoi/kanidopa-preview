@@ -3667,7 +3667,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-11\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-12\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3888,7 +3888,9 @@ async function init() {
   if (migrationKind === 'v2') {
     setTimeout(() => notice('記録を新しい形式に移しました。養殖場の規模は「' + stageDef(S.scale).name + '」と判定され、カニ図鑑ができました。', 5200), 1500);
   }
-  openSheet('board'); // 起動時の初期選択は屋台ボード（UI整理 §4.2）。開店はボード下端の固定バーから
+  refreshTitle(); // 起動時はセーブの有無にかかわらず必ず S0 タイトルから出す（§4.1 の遷移の骨格：起動→S0→開店する→S1）。
+  // 以前はここで openSheet('board') を呼んでいて、シートが開いた状態で起動するため refreshTitle の
+  // 「シートが閉じている」条件が成立せず、タイトルが常時出なかった（本人の実機指摘で特定）
   // カニのモデルが浜に着いてからスポーンする（未着の間は浜辺だけが表示される）
   loadCrabModel().then((ok) => {
     if (ok) { syncAutoWorker(); } // ランのカニは開店と同時に湧き始める（§2.3）
