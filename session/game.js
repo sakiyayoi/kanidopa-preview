@@ -366,8 +366,10 @@ function orderBonusMult() {
   if (axisComplete('efficiency')) m += 0.1;
   return Math.min(m, 2.1);
 }
-/* 匹数注文の目標（§3.8・SAK-85）：段階基礎値（26／49／94／153／225）＋ (ランク−1) */
-function orderTarget() { return [26, 49, 94, 153, 190][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); } // 段階5基礎値は SAK-90 決定で 225→190
+/* 匹数注文の目標（§3.8）：段階基礎値 ＋ (ランク−1)。
+   基礎値は SAK-85 の 26／49／94／153／190（段階5は SAK-90 で 225→190）に、
+   SAK-94 条件E で段階の時間比（基本ラン時間÷40）を掛けた値 13／31／70／134／190 */
+function orderTarget() { return [13, 31, 70, 134, 190][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); }
 
 /* 本日のおすすめ（§3.8。I-5）：ランごとに1つ、4種から抽選する。
    同じ種類は2連続まで（直近2回が同種なら、その種類を候補から外す）。
@@ -1475,7 +1477,11 @@ let run = null;         // ラン中の状態（§2.3：毎ラン初期化され
 let lastSummary = null; // 直近の精算内容（シートを開き直した時に見返すため）
 let pendingAch = [];    // 精算画面に集約する実績承認（§5.4）
 let sheetTab = 'settle';
-function runDuration() { return (40 + 2 * nodeLv('hours')) * (KD_FAST ? 0.25 : 1); } // §2.1：基本40秒＋営業時間の延長
+/* 基本ラン時間（§1.3・SAK-94 条件Eで本人採用）：規模段階で伸びる 20／25／30／35／40秒。
+   営業時間ノードは段階の基本時間に +2秒／Lv を加算する（段階5で最大50秒） */
+const RUN_BASE_BY_STAGE = [20, 25, 30, 35, 40];
+function runBaseDuration() { return RUN_BASE_BY_STAGE[Math.max(1, Math.min(5, S ? S.scale : 1)) - 1]; }
+function runDuration() { return (runBaseDuration() + 2 * nodeLv('hours')) * (KD_FAST ? 0.25 : 1); } // §1.3：段階別の基本時間＋営業時間の延長
 function runTNorm() { return run ? (run.t / run.dur) * 40 : 0; } // 40秒基準に正規化したラン内時刻（フェーズ判定はこちらで）
 function runPhaseName() {
   if (!run) return 'last';
@@ -1487,14 +1493,15 @@ function runPhaseName() {
 }
 /* ================= スポーンディレクター（SAK-82 §3.2・I-4） =================
    湧きは「1匹ずつの間隔」ではなく 群れ＋最低キープ数＋補充チェック で決める。
-   補充チェックは 3.6秒間隔（全段階共通。SAK-85 で 4.2秒に再設計し、
+   補充チェックは基礎 3.6秒間隔（SAK-85 で 4.2秒に再設計し、
    SAK-88 の密度引き下げに合わせた SAK-90 の再検で 3.6秒に再調整した）。
+   実効間隔には SAK-94 条件E の段階倍率（段階1 ×0.75／段階2 ×0.875）が掛かる。
    チェック時点で同居数が最低キープを下回っていたら 1群れだけ 補充する
    （不足分を全て埋めるのではない。不足が群れサイズ未満なら端数の小群れ。
    SAK-85 の再シミュレーション前提＝SAK-86 A1 で定義を固定）。
    群れの個体は湧き地点から 60ms ずつずらして順に出現させる（§3.2・SAK-81）。
    旧モデル（SAK-77 の間隔カーブで1匹ずつ湧かせる方式）は本チケットで置き換えた */
-const REFILL_BASE = 3.6;           // 補充チェック間隔（秒。全段階共通。§3.2・SAK-90決定）
+const REFILL_BASE = 3.6;           // 補充チェック間隔の基礎（秒。§3.2・SAK-90決定。実効間隔は段階倍率を掛ける：SAK-94 条件E）
 const REFILL_FLOOR = 2.1;          // 湧き水による短縮の下限（秒。§3.2）
 const REFILL_FLOOR_HOUJOU = 1.68;  // 本日のおすすめ「豊漁」の日の下限（§3.2）
 const OPEN_KEEP = 5;               // 開店（0〜3秒）の最低キープ（全段階共通。§3.2・SAK-88 §4.4で 6→5）
@@ -1537,12 +1544,16 @@ function groupSize() {
   if (axisCompleteGrow()) n += 1;
   return n;
 }
-/* 補充チェック間隔（§3.2）：基礎 3.6秒（SAK-90決定）。カニの湧き水（spring）で ×(1 − 0.05×Lv)、
+/* 補充チェック間隔（§3.2）：基礎 3.6秒（SAK-90決定）に段階倍率を掛け、その後に
+   カニの湧き水（spring）の短縮 ×(1 − 0.05×Lv) と下限を適用する（SAK-94 §5.3 の適用順）。
    配置が左右の時は短縮が半分になる（§3.7）。短縮には下限 2.1秒。
    本日のおすすめ「豊漁」の日はさらに ×0.8 で下限は 1.68秒。
    おすすめの抽選は startRun の drawDaily（§3.8。I-5 で実装） */
+/* 補充間隔の段階倍率（§3.2・SAK-94 条件E）：序盤の供給を増やす。段階1 ×0.75（実効2.7秒）／段階2 ×0.875（実効3.15秒）／段階3〜5 ×1.0 */
+const REFILL_STAGE_MULT = [0.75, 0.875, 1, 1, 1];
+function refillStageMult() { return REFILL_STAGE_MULT[Math.max(1, Math.min(5, S ? S.scale : 1)) - 1]; }
 function refillIntervalFor(place) {
-  let iv = REFILL_BASE;
+  let iv = REFILL_BASE * refillStageMult();
   const sl = nodeLv('spring');
   if (sl > 0) iv *= 1 - (place === 'center' ? 0.05 : 0.025) * sl;
   const houjou = !!(run && run.daily === 'houjou');
@@ -1987,7 +1998,7 @@ function refreshTitle() {
     let t = '';
     if (show) {
       if (S.lastRun && S.lastRun.interrupted) t = '昨日の営業は精算前に終わりました。';
-      else if (S.runCount === 0) t = 'カニをタップ。まずは40秒、営業してみる。';
+      else if (S.runCount === 0) t = 'カニをタップ。まずは' + runBaseDuration() + '秒、営業してみる。';
     }
     note.textContent = t;
     note.classList.toggle('hidden', !t);
@@ -2630,7 +2641,7 @@ function effectParts(id, lv) {
     case 'powder': return { label: '爆発ダメージ', value: '×' + fmtVal(1 + 0.25 * lv) };
     case 'spring': return { label: '補充間隔', value: '×' + fmtVal(1 - 0.05 * lv) };
     case 'prep':   return { label: '仕込み', value: lv <= 0 ? 'なし' : '開店から ' + lv + '秒間、キープ先行' };
-    case 'hours':  return { label: '営業時間', value: fmtVal(40 + 2 * lv) + '秒' };
+    case 'hours':  return { label: '営業時間', value: fmtVal(runBaseDuration() + 2 * lv) + '秒' };
     case 'beckon': return { label: 'ラストオーダー補充', value: lv >= 1 ? '後半値まで続く' : '止まる' };
     case 'lure':   return { label: '群れサイズ', value: '+' + lv + '匹／群れ' };
     case 'fever':  return { label: 'フィーバー', value: '×' + fmtVal(3 + lv * 0.5) + '・' + fmtVal(10 + lv * 1.5) + '秒' };
@@ -2654,7 +2665,7 @@ function derivedStats(board) {
   const explosion = tap * (1 + 0.25 * lv('powder')) * (lv('power') >= 1 && lv('powder') >= 1 ? 1.25 : 1);
   const auto = lv('auto') * tap * 0.35;
   const radius = 2.1 + 0.35 * lv('radius') + (lv('spring') >= 1 && lv('radius') >= 1 ? 0.2 : 0);
-  let refill = REFILL_BASE;
+  let refill = REFILL_BASE * refillStageMult();
   if (lv('spring') > 0) refill *= 1 - (S.place.spring === 'center' ? 0.05 : 0.025) * lv('spring');
   refill = Math.max(refill, REFILL_FLOOR);
   const gdef = stageDef(S.scale);
@@ -2674,7 +2685,7 @@ function derivedStats(board) {
   return [
     { key: 'refill', axis: 'growth', label: '補充間隔', text: refill.toFixed(1) + '秒' },
     { key: 'group', axis: 'growth', label: '群れサイズ', text: (gdef.group[0] + groupBonus) + '〜' + (gdef.group[1] + groupBonus) + '匹' },
-    { key: 'runtime', axis: 'growth', label: '営業時間', text: (40 + 2 * lv('hours')) + '秒' },
+    { key: 'runtime', axis: 'growth', label: '営業時間', text: (runBaseDuration() + 2 * lv('hours')) + '秒' },
     { key: 'tap', axis: 'power', label: 'タップ火力', text: fmtVal(tap) },
     { key: 'explosion', axis: 'power', label: '爆発ダメージ', text: fmtVal(explosion) },
     { key: 'radius', axis: 'power', label: '連鎖半径', text: radius.toFixed(1) },
@@ -3672,7 +3683,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-14\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-15\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +

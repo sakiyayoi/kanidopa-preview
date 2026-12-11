@@ -23,6 +23,7 @@ global.requestAnimationFrame = () => {};
 let code = 'var run = null; // ラン状態はこのハーネスでは未使用（refillInterval の参照先だけ用意）\n';
 code += cut('function fmt(', '// ================= 設定'); // 数値表示・状態・コアモデル（式の本体）
 code += cut('/* ================= スポーンディレクター', '/* POP（湧き）演出'); // REFILL定数・groupSize・refillInterval
+code += cut('/* 基本ラン時間', 'function runTNorm()'); // ラン時間の段階制（SAK-94 条件E。derivedStats／effectParts が runBaseDuration を参照する）
 code += cut('function effectParts(', '/* 配置（§4.7 S5）'); // S4/S6 の表示計算（effectParts・derivedStats・axisSummary・dexHits）。終端マーカーは I-11 の S5 本式化で §6.5→§4.7 に読み替え
 
 eval(code + `
@@ -145,9 +146,9 @@ close(r1.huge - r0.huge, 0.01, '目利きLv1で特大+1%');
 S.board.newsign = 1;
 const r2 = A.sizeRates();
 close(r2.huge - r1.huge, 0.01, '目利きの勘で特大さらに+1%');
-// 補充間隔：SAK-90 の 3.6 秒基準・下限 2.1 秒
+// 補充間隔：基礎 3.6 秒（SAK-90）に SAK-94 条件E の段階倍率（段階1 ×0.75）。下限 2.1 秒
 freshState();
-close(A.refillInterval(), 3.6, '補充間隔の基準は3.6秒');
+close(A.refillInterval(), 2.7, '補充間隔は段階1で 3.6×0.75＝2.7秒（SAK-94 条件E）');
 S.board.spring = 10; S.place.spring = 'center';
 close(A.refillInterval(), 2.1, '湧き水Lv10・浜の真ん中で下限2.1秒');
 

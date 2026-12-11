@@ -116,8 +116,8 @@ S.totalDopa = 99999; eq(A.prestigeGain(), 0, '増分（式の値0）');
 /* ---- 2. S5 配置の効果比較（§4.7）：置き場所で変わる数字が実式と一致する ---- */
 freshState();
 S.board.spring = 3;
-close(A.refillIntervalFor('center'), 3.6 * (1 - 0.05 * 3), '湧き水・中央の補充間隔');
-close(A.refillIntervalFor('left'), 3.6 * (1 - 0.025 * 3), '湧き水・左の補充間隔（短縮は半分）');
+close(A.refillIntervalFor('center'), 3.6 * 0.75 * (1 - 0.05 * 3), '湧き水・中央の補充間隔（段階1倍率×0.75込み・SAK-94 条件E）');
+close(A.refillIntervalFor('left'), 3.6 * 0.75 * (1 - 0.025 * 3), '湧き水・左の補充間隔（短縮は半分・段階1倍率×0.75込み）');
 S.place.spring = 'left';
 close(A.refillInterval(), A.refillIntervalFor('left'), 'refillInterval は現在の置き場所で計算する');
 S.board.nest = 2; S.board.gold = 0;
