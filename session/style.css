@@ -269,6 +269,10 @@ body.in-run #feed {
 #title-note.hidden { display: none; }
 /* タイトル表示中はティッカー帯をボタンと案内文の上へ逃がす */
 body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
+/* I-14：タイトル表示中はラン中HUD（ドパ＋連鎖）を出さない。タイトルでは常に 0 か前回の値で
+   意味を持たず、左上でロゴの近くに小さく残って「0」が貝殻のように見え読みにくかった。
+   ラン画面（body.title-on が外れた状態）のHUDの寸法・配置は従来どおり */
+body.title-on #hud { display: none; }
 /* S0 のボタン：主「開店する」を大きく下部に、副「屋台ボードへ」はその下に小さく（デザイン画像 S0） */
 #title-actions {
   position: absolute; left: 50%; transform: translateX(-50%);
@@ -438,7 +442,10 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   min-height: 64px;
   /* I-13：判子（46px＋右10px＋回転ぶんの広がり）と本文の間に余白を取る。
      旧 padding-right 52px では判子の回転した角が本文の右端にほぼ接し、重なって読めた */
-  padding: 12px 68px 12px 18px;
+  /* I-14：P16 画材の左端の紺帯（画の横 3.1〜4.5%）は 100% 100% の引き伸ばしで縦帯になり、
+     行が縦に長いほど本文の左端に接して行頭の文字を隠す。帯の右端（行幅 398px でも約18px）より
+     内側に本文を置くため、左余白を 18px→27px に広げる（帯は余白の中の意匠として残る） */
+  padding: 12px 68px 12px 27px;
   margin-bottom: 10px;
   background: url("assets/parts/P16_ledger_row.png") center / 100% 100% no-repeat;
 }
@@ -474,10 +481,17 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .tag-btn:disabled { background-image: url("assets/parts/P04_secondary_disabled.png"); color: rgba(43, 28, 16, 0.62); cursor: default; }
 .tag-btn.small { font-size: 15px; min-height: 52px; width: auto; padding-left: 30px; padding-right: 30px; }
 .tag-btn.danger { color: #a02318; }
+/* I-14：「記録を全部消す」は幅の狭いボタン（約165〜190px）で、P04_secondary の左側の
+   傷跡の意匠（画の横 8〜25%、縦中央）が文字の開始位置に重なり、「記」の左端が欠けて見えた。
+   このボタンだけ左余白を広げ、意匠より内側から文字を始める（ボタン幅が約189px になっても
+   意匠の右端は約47px で、54px の余白の内側に収まる） */
+#btn-wipe { padding-left: 54px; }
 .tag-settings {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
   background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
-  padding: 10px 14px;
+  /* I-14：P16 画材左端の紺帯（横 3.1〜4.5%）が縦帯化して「音：オン」等の左端に接する。
+     左余白を 14px→27px に広げ、帯より内側に中身を置く（.ach-row と同じ対処） */
+  padding: 10px 14px 10px 27px;
 }
 .tag-settings .tag-btn { background: none; }
 .tag-settings .tag-btn:active { background: rgba(43, 28, 16, 0.08); }
@@ -586,11 +600,18 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 #node-panel {
   width: min(358px, 100%); margin: 0 auto;
   min-height: 148px;
-  background: url("assets/parts/P14_purchase_strip.png") center / 100% 100% no-repeat;
+  /* I-14：P14 の画は「帯」であり、クリーム地は画の上の約半分（縦 5〜49%）だけ。
+     100% 100% でパネル全体に伸ばすと、②サマリー行や購入後の結果行が帯の下端より下に出て、
+     板地の上に直接表示されて読めなかった。帯は本来の比率のまま上部に置き（100% auto）、
+     その下は画のクリーム地と同色（#f0e1c8）で全面を敷いて、本文は常時クリームの上に置く */
+  background: #f0e1c8 url("assets/parts/P14_purchase_strip.png") top center / 100% auto no-repeat;
   color: #2b1c10;
   padding: 13px 16px 14px;
 }
-.panel-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+/* I-14：見出し行の右端（軸ラベル）は、P14 右上の赤いリボン（画の横 81.8〜94.7%）に重なって
+   「軸」が半分リボンに隠れた。見出し行だけ右余白を取り、ラベルをリボンより左で終わらせる
+   （パネル幅 328px でもラベル右端 約244px ＜ リボン左端 約268px） */
+.panel-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-right: 68px; }
 .panel-name { font-size: 20px; font-weight: 900; }
 .panel-lv { font-size: 14px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
 .panel-axis { font-size: 13px; font-weight: 900; color: #1d3557; margin-left: auto; }
@@ -621,7 +642,11 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 #dex-band {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px;
   /* I-13：U5 旗の画の左端には竿が描かれている。本文の左余白を広げ、行頭の文字が竿に重ならないようにする */
-  min-height: 46px; padding: 8px 16px 8px 30px;
+  /* I-14：旗の左端は燕尾の切り込み（〜約2%）と白い菱形（横 4.7〜6.7%）があり、左余白 30px では
+     「発」の左端が菱形の右端（帯幅 352px で約24px）に近すぎて欠けて見えた。左右とも余白を広げ、
+     文字を切り込み・菱形の内側に収める（右の菱形は横 93.3〜95.3% で、右余白 34px なら文字の
+     右端は帯幅−34px で菱形より内側に収まる） */
+  min-height: 46px; padding: 8px 34px 8px 44px;
   background: url("assets/parts/U5_scale_flag.png") center / 100% 100% no-repeat;
   color: #fffbee; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
@@ -629,7 +654,9 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .dex-band-sep { opacity: 0.7; }
 /* 種類の一覧：U4 の見開き台紙の上に帳面の行として並べる */
 #dex-list {
-  margin-top: 10px; padding: 10px 14px 16px;
+  /* I-14：U4 台紙の左端には紺の枠線が縦に走る。本文（未発見シルエットの左端）が枠線に
+     近すぎたため、左余白を 14px→22px に広げて枠の内側に余裕を作る */
+  margin-top: 10px; padding: 10px 14px 16px 22px;
   background: url("assets/parts/U4_dex_spread.png") center / 100% 100% no-repeat;
 }
 .dex-row {
@@ -801,7 +828,8 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .place-btn.cand { outline: 3px solid #1d3557; outline-offset: -3px; }
 /* 効果比較：前→後の数字だけを並べる */
 .place-cmp {
-  margin-top: 12px; padding: 10px 14px;
+  /* I-14：左余白 14px→27px（P16 画材左端の紺帯より内側に本文を置く。.ach-row と同じ対処） */
+  margin-top: 12px; padding: 10px 14px 10px 27px;
   background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
 }
 .place-cmp-title { font-size: 15px; font-weight: 900; color: #2b1c10; margin-bottom: 4px; }
@@ -819,7 +847,10 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 /* ---------- S8 事務所／S9 のれん分け確認（I-11・§4.7） ---------- */
 #office-main.hidden, #prestige-view.hidden, #prestige-row.hidden { display: none; }
 #office-summary {
-  margin-bottom: 16px; padding: 12px 16px 14px;
+  /* I-14：左余白 16px→27px。P16 画材左端の紺帯（横 3.1〜4.5%）が、この縦長の要約カードでは
+     高さ方向に引き伸ばされて長い縦帯になり、「店の記録」「累計収穫数」「規模段階」の左端に
+     接していた。帯の右端（カード幅 398px でも約18px）より内側に本文を置く */
+  margin-bottom: 16px; padding: 12px 16px 14px 27px;
   background: url("assets/parts/P16_ledger_row.png") center / 100% 100% no-repeat;
 }
 .office-sum-title {
@@ -847,7 +878,8 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   font-size: 28px; font-weight: 800; color: #2b1c10; margin-bottom: 10px;
 }
 .prestige-block {
-  margin-bottom: 12px; padding: 10px 14px;
+  /* I-14：左余白 14px→27px（P16 画材左端の紺帯より内側に本文を置く。.ach-row と同じ対処） */
+  margin-bottom: 12px; padding: 10px 14px 10px 27px;
   font-size: 15px; font-weight: 700; color: #2b1c10; line-height: 1.65;
   background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
   font-variant-numeric: tabular-nums;
