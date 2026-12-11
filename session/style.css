@@ -10,6 +10,7 @@ body {
   color: #1d3557;
   font-family: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
   overflow: hidden;
+  overflow-x: hidden; /* I-13：横方向のはみ出しで画面全体がずれて見える事故を防ぐ */
 }
 #app { height: 100vh; height: 100dvh; }
 
@@ -193,6 +194,7 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   padding: 16px 54px; width: min(326px, 92%); min-height: 80px;
   display: flex; align-items: center; justify-content: center;
   text-align: center; pointer-events: none; z-index: 7;
+  text-wrap: balance;
 }
 #notice-board.hidden { display: none; }
 
@@ -213,6 +215,8 @@ body.in-run #feed {
 }
 .feed-item {
   font-size: 14px; font-weight: 700; color: #ffffff; line-height: 1.35;
+  /* I-13：行の長さを均し、末尾に1〜2字だけ残る折り返し（「た。」だけ次行）を避ける */
+  text-wrap: balance;
 }
 #ticker-line { transition: opacity 0.4s ease; }
 
@@ -227,10 +231,13 @@ body.in-run #feed {
 /* ロゴは画面で一番大きい文字。デザイン画像どおり、藍の墨文字で直接出す（木札ロゴの絵は使わない）。
    I-12：字数は全角5字固定なので、幅から逆算した上限にする。旧 21vw（390pxで約82px）では
    5字で約410px＋字間が画面幅（左右余白を引いて358px）を超え、両端が切れて見えた。
-   17.5vw なら 390px＝約68px×5字＋字間で約345px、360px＝63px×5字で約319px に収まる */
+   17.5vw なら 390px＝約68px×5字＋字間で約345px、360px＝63px×5字で約319px に収まる。
+   I-13：上限 104px のままだと 540px 幅で 5字＝520px が容器（508px）を超え、また切れる。
+   上限を 100px・字間 0 にし、全幅で1行に収まる寸法にした
+   （360px＝63px×5字で約315px／390px＝約68px×5字で約341px／540px＝94.5px×5字で約473px） */
 #title-logo-text {
   font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
-  font-size: clamp(56px, 17.5vw, 104px); line-height: 1.05; letter-spacing: 1px;
+  font-size: clamp(56px, 17.5vw, 100px); line-height: 1.05; letter-spacing: 0;
   white-space: nowrap; max-width: 100%; text-align: center;
   color: #1d3557;
   text-shadow: 3px 4px 0 rgba(255, 251, 238, 0.65);
@@ -302,9 +309,11 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 #sheet-open {
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: 0; z-index: 6;
-  width: min(92%, 430px); min-height: 56px;
-  padding: 14px 10px calc(12px + env(safe-area-inset-bottom));
-  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 1px;
+  /* I-13：文が長く、行末の文字が暖簾の画の赤い縁にかかって切れ気味だった。
+     幅を 96% に広げ、字間を詰め、左右の余白を 24px 確保する */
+  width: min(96%, 430px); min-height: 56px;
+  padding: 14px 24px calc(12px + env(safe-area-inset-bottom));
+  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 0;
   color: #fffbee;
   background: url("assets/parts/P05_tab_unselected.png") center / 100% 100% no-repeat;
   border: none;
@@ -353,14 +362,17 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 }
 #sheet-close {
   font-family: inherit; font-size: 15px; font-weight: 900;
-  min-height: 48px; padding: 10px 18px;
+  /* I-13：札絵の内側の枠に文字が接しないよう、左右の余白を広げる（「浜」が半分隠れて見えた） */
+  min-height: 48px; padding: 10px 26px;
   color: #2b1c10; border: none; cursor: pointer;
   background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;
 }
 #sheet-close:active { background-image: url("assets/parts/P04_back_to_receipt_pressed.png"); }
 #sheet-tabs { display: flex; gap: 10px; padding: 10px 16px 2px; }
 .sheet-tab {
-  flex: 1 1 0; height: 44px; min-height: 44px;
+  /* I-13：等分（flex-basis 0）だと 360px 幅で1タブ約74px しかなく、「屋台ボード」（16px×5字＝80px）が
+     2行に折れて「ド」がタブ下にはみ出した。 basis を中身の幅にして、余りを均等に配る */
+  flex: 1 1 auto; height: 44px; min-height: 44px;
   font-family: inherit; font-size: 16px; font-weight: 700;
   color: #fffbee; border: none; cursor: pointer;
   background: url("assets/parts/P05_tab_unselected.png") center / 100% 100% no-repeat;
@@ -369,7 +381,9 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .sheet-tab.active { font-weight: 900; background-image: url("assets/parts/P05_tab_material.png"); }
 #sheet-body {
   /* SAK-60：全画面ビュー（精算）で本文が短くても下部のボタンが下端に付くよう、残りの高さは本文側が伸びて吸収する。長い本文は overflow-y でスクロールと両立 */
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  /* I-13：横スクロールは禁止する。横にはみ出す要素があると容器ごと横にずれ、全画面で
+     左端の文字が切れて見える系統的な症状の元になる（実機指摘）。はみ出しは各要素側で直す */
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
 }
 .tab-page.hidden { display: none; }
@@ -422,7 +436,9 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .ach-row {
   position: relative;
   min-height: 64px;
-  padding: 12px 52px 12px 18px;
+  /* I-13：判子（46px＋右10px＋回転ぶんの広がり）と本文の間に余白を取る。
+     旧 padding-right 52px では判子の回転した角が本文の右端にほぼ接し、重なって読めた */
+  padding: 12px 68px 12px 18px;
   margin-bottom: 10px;
   background: url("assets/parts/P16_ledger_row.png") center / 100% 100% no-repeat;
 }
@@ -432,10 +448,10 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   text-shadow: 0 1px 0 rgba(255, 246, 220, 0.4);
 }
 .ach-empty { font-size: 15px; font-weight: 700; color: #2b1c10; line-height: 1.6; }
-.ach-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 2px; color: #2b1c10; }
-.ach-hint-main { font-size: 16px; font-weight: 700; line-height: 1.55; color: #2b1c10; }
+.ach-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 2px; color: #2b1c10; text-wrap: balance; }
+.ach-hint-main { font-size: 16px; font-weight: 700; line-height: 1.55; color: #2b1c10; text-wrap: balance; }
 .ach-stamp {
-  position: absolute; right: 6px; top: 9px;
+  position: absolute; right: 10px; top: 9px;
   width: 46px; height: 46px;
   display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 900; color: #c22e22; line-height: 1.15; text-align: center;
@@ -450,11 +466,13 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   font-family: inherit; font-size: 17px; font-weight: 900; color: #2b1c10;
   border: none; cursor: pointer;
   background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;
-  padding: 14px; min-height: 56px; text-align: center;
+  /* I-13：札絵には内側の枠と端の飾りがある。左右の余白を 30px 確保し、文字が枠・飾りに
+     かからないようにする（精算ボタンと「記録を全部消す」で文字の端が隠れて見えた） */
+  padding: 14px 30px; min-height: 56px; text-align: center;
 }
 .tag-btn:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
 .tag-btn:disabled { background-image: url("assets/parts/P04_secondary_disabled.png"); color: rgba(43, 28, 16, 0.62); cursor: default; }
-.tag-btn.small { font-size: 15px; min-height: 52px; width: auto; padding-left: 18px; padding-right: 18px; }
+.tag-btn.small { font-size: 15px; min-height: 52px; width: auto; padding-left: 30px; padding-right: 30px; }
 .tag-btn.danger { color: #a02318; }
 .tag-settings {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
@@ -463,7 +481,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 }
 .tag-settings .tag-btn { background: none; }
 .tag-settings .tag-btn:active { background: rgba(43, 28, 16, 0.08); }
-.tag-note { font-size: 14px; font-weight: 700; line-height: 1.55; margin-top: 8px; color: #2b1c10; }
+.tag-note { font-size: 14px; font-weight: 700; line-height: 1.55; margin-top: 8px; color: #2b1c10; text-wrap: balance; }
 .vol-label {
   font-size: 15px; font-weight: 700; color: #2b1c10;
   display: flex; align-items: center; gap: 8px; min-height: 48px;
@@ -511,9 +529,10 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   padding: 1px 5px; margin-left: 2px; white-space: nowrap;
 }
 /* I-12：主値は仕様の 20px（§4.6）。旧 nowrap では「タップ 1,234」等が列幅（390pxで約78px）を
-   超えて隣の列へはみ出していた。空白で折り返して列の中に収める（数字の途中では割らない） */
-.axis-main { font-size: 20px; font-weight: 900; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.axis-sub { font-size: 12.5px; font-weight: 700; line-height: 1.35; opacity: 0.92; font-variant-numeric: tabular-nums; }
+   超えて隣の列へはみ出していた。空白で折り返して列の中に収める（数字の途中では割らない）。
+   I-13：keep-all で語の途中（「自動」等）では割らず、収まらない時だけ break-word で割る */
+.axis-main { font-size: 20px; font-weight: 900; line-height: 1.25; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-sub { font-size: 12.5px; font-weight: 700; line-height: 1.35; opacity: 0.92; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 /* 盤面（養殖場マップ）：一枚の帳面紙の上に見取り図。左下が水際、右が作業場の土 */
 #board-map {
   position: relative;
@@ -576,10 +595,10 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .panel-lv { font-size: 14px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
 .panel-axis { font-size: 13px; font-weight: 900; color: #1d3557; margin-left: auto; }
 .panel-axis .axis-icon { width: 16px; height: 16px; }
-.panel-desc { font-size: 14px; font-weight: 500; line-height: 1.5; margin-top: 3px; }
-.panel-step { font-size: 14.5px; font-weight: 900; line-height: 1.5; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; }
+.panel-desc { font-size: 14px; font-weight: 500; line-height: 1.5; margin-top: 3px; text-wrap: balance; }
+.panel-step { font-size: 14.5px; font-weight: 900; line-height: 1.5; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 .panel-locked { font-size: 14.5px; font-weight: 900; line-height: 1.5; margin-top: 5px; color: #a02318; }
-.panel-changes { font-size: 15px; font-weight: 900; line-height: 1.55; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; }
+.panel-changes { font-size: 15px; font-weight: 900; line-height: 1.55; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 .panel-buy { margin-top: 9px; }
 .panel-place {
   width: 100%; height: 44px; margin-top: 8px;
@@ -589,7 +608,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 }
 .panel-place:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
 #btn-place-back {
-  min-height: 48px; padding: 10px 18px; margin-bottom: 12px;
+  min-height: 48px; padding: 10px 26px; margin-bottom: 12px;
   font-family: inherit; font-size: 15px; font-weight: 900;
   color: #2b1c10; border: none; cursor: pointer;
   background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;
@@ -601,7 +620,8 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 /* 図鑑ボーナス帯：U5 の無地旗に白文字の生テキストを重ねる */
 #dex-band {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px;
-  min-height: 46px; padding: 8px 16px;
+  /* I-13：U5 旗の画の左端には竿が描かれている。本文の左余白を広げ、行頭の文字が竿に重ならないようにする */
+  min-height: 46px; padding: 8px 16px 8px 30px;
   background: url("assets/parts/U5_scale_flag.png") center / 100% 100% no-repeat;
   color: #fffbee; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
@@ -641,7 +661,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 }
 .dex-stamp.found .dex-dot { background: #1d3557; }
 .dex-stamp-img { width: 22px; height: 22px; }
-.dex-nums { font-size: 14px; font-weight: 700; line-height: 1.5; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+.dex-nums { font-size: 14px; font-weight: 700; line-height: 1.5; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: break-word; word-break: keep-all; }
 /* ボードの下端固定バー（UI整理 §3.1）：左に所持YP、右に「開店する」。合計72px以内 */
 #board-bar {
   /* I-12：360px幅では「お金 ○円」（20px）＋開店ボタン182px＋余白が1行に収まらないため、
@@ -654,6 +674,8 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 #board-bar-yp { font-size: 20px; font-weight: 900; color: #2b1c10; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #board-bar .tag-btn {
   flex: none; width: 182px; height: 56px; min-height: 56px; padding: 0 14px;
+  /* I-13：「開店する」の字を大きめにし、小さい表示でも読み違えないようにする */
+  font-size: 19px;
   background-image: url("assets/parts/P04_open_shop.png");
 }
 #board-bar .tag-btn:active { background-image: url("assets/parts/P04_open_shop_pressed.png"); }
@@ -692,7 +714,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   background: url("assets/parts/P11_ink_stamp_frame.png") center / 100% 100% no-repeat;
 }
 .settle-stamp-img { width: 24px; height: 24px; vertical-align: -6px; margin-right: 4px; }
-.settle-note { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 6px; }
+.settle-note { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 6px; text-wrap: balance; }
 .settle-verdict { font-size: 16px; font-weight: 900; color: #2b1c10; line-height: 1.55; margin: 14px 0 10px; }
 /* I-12：精算ビューは右余白17%ぶん本文が狭い（360pxで約267px）。回数欄が潰れて
    1字ずつ縦に折れるのを防ぐため、回数欄に最低幅を持たせ、足りない時は行ごと折り返す */
@@ -706,7 +728,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   background: #1d3557; padding: 2px 7px; transform: translateY(-2px);
 }
 .settle-axis-icon { width: 14px; height: 14px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
-.settle-count { font-size: 13px; font-weight: 700; flex: 1 1 110px; min-width: 0; }
+.settle-count { font-size: 13px; font-weight: 700; flex: 1 1 110px; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
 .settle-dopa { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; flex: none; }
 .settle-pct { font-size: 13px; font-weight: 900; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .settle-bar { height: 6px; background: url("assets/parts/P12_ratio_track.png") center / 100% 100% no-repeat; margin-top: 3px; }
@@ -749,7 +771,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
   transform: translateX(-50%);
   filter: drop-shadow(0 2px 2px rgba(43, 28, 16, 0.35));
 }
-.place-note { font-size: 13px; font-weight: 700; color: #2b1c10; line-height: 1.5; margin-top: 6px; }
+.place-note { font-size: 13px; font-weight: 700; color: #2b1c10; line-height: 1.5; margin-top: 6px; text-wrap: balance; }
 
 /* ---------- S5 配置の本式化（I-11・§4.7）：候補→効果比較→確定の3段 ---------- */
 /* 対象（湧き水／巣）の切り替え */
@@ -814,7 +836,7 @@ body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
 .office-sum-grid span { font-size: 14px; font-weight: 700; color: #2b1c10; }
 .office-sum-grid b { font-size: 17px; font-weight: 900; color: #2b1c10; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #btn-prestige-back {
-  min-height: 48px; padding: 10px 18px; margin-bottom: 12px;
+  min-height: 48px; padding: 10px 26px; margin-bottom: 12px;
   font-family: inherit; font-size: 15px; font-weight: 900;
   color: #2b1c10; border: none; cursor: pointer;
   background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;

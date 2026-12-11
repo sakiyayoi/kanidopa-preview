@@ -1777,7 +1777,7 @@ function renderSettlement() {
   const acts = document.getElementById('settle-actions');
   if (!lastSummary) {
     box.innerHTML = '<div class="settle-empty">まだ営業していません。屋台ボードで仕込みをして、開店しましょう。</div>' +
-      '<button type="button" class="tag-btn" id="btn-start-run">開店する（営業 ' + (S.runCount + 1) + '日目）</button>';
+      '<button type="button" class="tag-btn" id="btn-start-run">開店する</button>';
     document.getElementById('btn-start-run').addEventListener('click', startRun);
     if (acts) { acts.innerHTML = ''; acts.classList.add('hidden'); }
     return;
@@ -1859,7 +1859,7 @@ function renderSettlement() {
   // ボタンはシート下部に固定（UI整理 §2.4）：縦並びで、一番下が主ボタン「屋台ボードへ」
   if (acts) {
     acts.innerHTML =
-      '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ（営業 ' + (S.runCount + 1) + '日目）</button>' +
+      '<button type="button" class="tag-btn" id="btn-next-run">次の営業日へ</button>' +
       '<button type="button" class="tag-btn" id="btn-to-board">屋台ボードへ</button>';
     /* 精算からの退出は2つとも、規模が上がった日は S2 結果札を挟んでから進む（§4.4）。
        札が消えたら本来の遷移（ボード／次の営業日）を実行する */
@@ -1883,6 +1883,11 @@ function switchSheetTab(name) {
     return;
   }
   sheetTab = name;
+  /* I-13：シート本文は全タブ共有の1つのスクロール容器。前のタブのスクロール位置（縦・横）が
+     残ると、次のタブで先頭がタブ列の裏に隠れたり、左端の文字が切れたりして見える（実機指摘）。
+     タブを切り替えたら必ず先頭へ戻す */
+  const sheetBody = document.getElementById('sheet-body');
+  if (sheetBody) { sheetBody.scrollTop = 0; sheetBody.scrollLeft = 0; }
   document.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
   // 精算ビューは全画面（UI整理 §2.1）。S4／S6 も §4.6・§4.7 の座標どおり全画面で出す。
@@ -3667,7 +3672,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-12\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-13\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
