@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=79">
+<link rel="stylesheet" href="style.css?v=80">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -67,9 +67,11 @@
       <div id="sheet-title">屋台の奥</div>
       <button id="sheet-close" type="button">浜辺に戻る</button>
     </div>
-    <!-- タブは3つだけ（UI整理 §4.2）。精算はタブではなく、ラン終了直後に開く専用ビュー -->
+    <!-- タブは4つ（SAK-82 §4.1・決定2）：屋台ボード／図鑑／実績／事務所。
+         精算はタブではなく、ラン終了直後に開く専用ビュー。図鑑タブの藍の印は未閲覧の発見がある時だけ -->
     <nav id="sheet-tabs" aria-label="シート内切り替え">
       <button class="sheet-tab active" data-tab="board" type="button">屋台ボード</button>
+      <button class="sheet-tab" data-tab="dex" type="button">図鑑<span id="dex-badge" class="hidden"></span></button>
       <button class="sheet-tab" data-tab="ach" type="button">実績</button>
       <button class="sheet-tab" data-tab="office" type="button">事務所</button>
     </nav>
@@ -79,13 +81,28 @@
         <div id="settlement"></div>
       </section>
       <section class="tab-page hidden" id="tab-board">
-        <!-- v3.2：購入の一拍を見せる購入ストリップ（1個だけ） -->
-        <div id="buy-result" class="hidden"></div>
-        <!-- 要約行はランクと営業日数だけ（UI整理 §3.4）。YPは下端固定バーが正 -->
-        <div id="board-summary"></div>
-        <div id="board-nodes"></div>
-        <div class="branch-title">配置</div>
-        <div id="placement"></div>
+        <!-- S4 ノードボード（SAK-82 §4.6・デザイン画像 S4）：軸サマリー帯→養殖場マップ盤面→詳細パネル。
+             数字の仕事は盤面ではなく、軸サマリー帯と詳細パネルが担う。盤面は1画面固定・スクロールなし -->
+        <div id="board-main">
+          <div id="axis-summary"></div>
+          <div id="board-map">
+            <div id="board-lines"></div>
+            <div id="board-zones"></div>
+            <div id="board-nodes"></div>
+          </div>
+          <div id="node-panel"></div>
+        </div>
+        <!-- S5 配置はボードの子画面（§4.7）：詳細パネルの「置き場所を変える」からだけ入る -->
+        <div id="place-view" class="hidden">
+          <button id="btn-place-back" type="button">盤面に戻る</button>
+          <div class="branch-title">配置</div>
+          <div id="placement"></div>
+        </div>
+      </section>
+      <section class="tab-page hidden" id="tab-dex">
+        <!-- S6 図鑑（SAK-82 §4.7・デザイン画像 S6）：図鑑ボーナス帯→種類ごとの行（スクロール） -->
+        <div id="dex-band"></div>
+        <div id="dex-list"></div>
       </section>
       <section class="tab-page hidden" id="tab-ach">
         <div id="achievements"></div>

@@ -44,26 +44,66 @@ function mulberry32(seed) {
 }
 
 // ================= 状態 =================
-/* 屋台ボードのノード（SAK-82 §3.7）：現行12ノード分の定義。
+/* 屋台ボードのノード全18点（SAK-82 §3.7・I-8 で全点定義）。
    価格 base は YP建て解放価格で、円単価は nodeCost が ×100 して出す（§2.3）。
-   新規6ノードの定義・効果は I-8（セーブIDだけ ALL_NODE_IDS で先行確定） */
+   単価表・総コスト 2,947,000円は §3.7 の確定値と一致する（ハーネスで照合）。
+   axis は所属軸、pict は U7 ピクトのファイル名、pos は盤面（358×400）上の位置％、
+   zone は盤面ゾーン（§4.6：増殖＝水際・浜／火力＝作業場／効率＝屋台／収集＝図鑑棚） */
+const AXES = [
+  { id: 'growth',     name: '増殖', u6: 'U6_growth.png',     u10: 'U10_growth.png',     u11: 'U11_waterside.png', zoneName: '水際' },
+  { id: 'power',      name: '火力', u6: 'U6_power.png',      u10: 'U10_power.png',      u11: 'U11_workyard.png',  zoneName: '作業場' },
+  { id: 'efficiency', name: '効率', u6: 'U6_efficiency.png', u10: 'U10_efficiency.png', u11: 'U11_stall.png',     zoneName: '屋台' },
+  { id: 'collection', name: '収集', u6: 'U6_collection.png', u10: 'U10_collection.png', u11: 'U11_archive.png',   zoneName: '図鑑棚' },
+];
+const AXIS_BY_ID = {};
+AXES.forEach((a) => { AXIS_BY_ID[a.id] = a; });
+/* 精算の軸タグ用：軸名（§3.4 の帰属表の表記）→ U10 軸アイコン */
+const AXIS_ICON_BY_NAME = { '増殖': 'U10_growth.png', '火力': 'U10_power.png', '効率': 'U10_efficiency.png', '収集': 'U10_collection.png' };
 const NODES = [
-  { id: 'power',   branch: 'ハサミの枝', name: 'ハサミの握力',       base: 5,  max: 10, unlock: null,                  desc: 'タップ1回のドパが増える。カニは毎日握力トレーニングをしています。' },
-  { id: 'crit',    branch: 'ハサミの枝', name: '会心のハサミ',       base: 22, max: 10, unlock: { id: 'power', lv: 1 },  desc: 'たまに会心の一撃。カニなりに狙っています。' },
-  { id: 'boss',    branch: 'ハサミの枝', name: '偉いカニ対策班',     base: 54, max: 10, unlock: { id: 'crit', lv: 1 },   desc: 'ボスカニへの効きが良くなる。班員は全員カニです。' },
-  { id: 'radius',  branch: '群れの枝',   name: '爆発の巻き込み範囲', base: 14, max: 10, unlock: null,                  desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
-  { id: 'auto',    branch: '群れの枝',   name: '自動カニ砲',         base: 36, max: 10, unlock: { id: 'radius', lv: 1 }, desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
-  { id: 'spring',  branch: '群れの枝',   name: 'カニの湧き水',       base: 27, max: 10, unlock: { id: 'auto', lv: 1 },   desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。', place: true },
-  { id: 'prep',    branch: '群れの枝',   name: '開店前の仕込み',     base: 32, max: 5,  unlock: { id: 'spring', lv: 1 }, desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
-  { id: 'fever',   branch: '祭りの枝',   name: '会議の進行係',       base: 18, max: 10, unlock: null,                  desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
-  { id: 'gold',    branch: '祭りの枝',   name: '金カニ目撃情報',     base: 45, max: 10, unlock: { id: 'fever', lv: 1 },  desc: '金カニが出やすくなる。情報源はカニです。' },
-  { id: 'nest',    branch: '祭りの枝',   name: '金カニの巣',         base: 63, max: 5,  unlock: { id: 'gold', lv: 1 },   desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。', place: true },
-  { id: 'hours',   branch: '祭りの枝',   name: '営業時間の延長',     base: 45, max: 5,  unlock: { id: 'fever', lv: 1 },  desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
-  { id: 'regular', branch: '祭りの枝',   name: '常連の注文',         base: 72, max: 5,  unlock: { rank: 5 },            desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
+  // 増殖軸（5ノード）
+  { id: 'spring',  axis: 'growth', name: 'カニの湧き水',     base: 27, max: 10, unlock: { id: 'auto', lv: 1 },    pict: 'U7_spring.png',      pos: [13, 38], place: true,  desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。' },
+  { id: 'prep',    axis: 'growth', name: '開店前の仕込み',   base: 32, max: 5,  unlock: { id: 'spring', lv: 1 },  pict: 'U7_prep.png',        pos: [24, 54], desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
+  { id: 'hours',   axis: 'growth', name: '営業時間の延長',   base: 45, max: 5,  unlock: { id: 'fever', lv: 1 },  pict: 'U7_hours.png',       pos: [28, 34], desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
+  { id: 'beckon',  axis: 'growth', name: '呼び込みの声',     base: 58, max: 1,  unlock: { id: 'boss', lv: 1 },    pict: 'U7_beckon.png',      pos: [15, 82], desc: '閉店間際にも声をかける。ラストオーダー中もカニが湧き続ける。声の主はカニです。' },
+  { id: 'lure',    axis: 'growth', name: '群れの呼び水',     base: 40, max: 3,  unlock: { id: 'spring', lv: 1 },  pict: 'U7_group_wave.png',  pos: [11, 62], desc: '群れを呼ぶ水。1群れの匹数が増える。呼び水もカニです。' },
+  // 火力軸（5ノード）
+  { id: 'power',   axis: 'power',  name: 'ハサミの握力',     base: 5,  max: 10, unlock: null,                     pict: 'U7_grip.png',        pos: [89, 30], desc: 'タップ1回のダメージが増える。カニは毎日握力トレーニングをしています。' },
+  { id: 'radius',  axis: 'power',  name: '爆発の巻き込み範囲', base: 14, max: 10, unlock: null,                   pict: 'U7_range.png',       pos: [74, 38], desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
+  { id: 'crit',    axis: 'power',  name: '会心のハサミ',     base: 22, max: 10, unlock: { id: 'power', lv: 1 },  pict: 'U7_critical.png',    pos: [88, 54], desc: 'たまに会心の一撃。カニなりに狙っています。' },
+  { id: 'auto',    axis: 'power',  name: '自動カニ砲',       base: 36, max: 10, unlock: { id: 'radius', lv: 1 }, pict: 'U7_auto.png',        pos: [72, 62], desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
+  { id: 'powder',  axis: 'power',  name: '連鎖火薬',         base: 48, max: 5,  unlock: { id: 'radius', lv: 1 }, pict: 'U7_powder.png',      pos: [87, 80], desc: '爆発のダメージが増える。火薬の管理はカニです。' },
+  // 効率軸（4ノード）
+  { id: 'fever',   axis: 'efficiency', name: '会議の進行係',   base: 18, max: 10, unlock: null,                    pict: 'U7_marshal.png',     pos: [50, 16], desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
+  { id: 'gold',    axis: 'efficiency', name: '金カニ目撃情報', base: 45, max: 10, unlock: { id: 'fever', lv: 1 }, pict: 'U7_sighting.png',    pos: [68, 20], desc: '金カニが出やすくなる。情報源はカニです。' },
+  { id: 'nest',    axis: 'efficiency', name: '金カニの巣',     base: 63, max: 5,  unlock: { id: 'gold', lv: 1 },  pict: 'U7_nest.png',        pos: [86, 16], place: true, desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。' },
+  { id: 'regular', axis: 'efficiency', name: '常連の注文',     base: 72, max: 5,  unlock: { rank: 5 },             pict: 'U7_regular.png',     pos: [31, 19], desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
+  // 収集軸（4ノード）
+  { id: 'appraise', axis: 'collection', name: '目利きの目',   base: 38, max: 5,  unlock: null,                      pict: 'U7_appraise.png',    pos: [42, 56], desc: '大きなカニを見分ける目。大・特大が出やすくなる。目はカニです。' },
+  { id: 'newsign',  axis: 'collection', name: '新種の気配',   base: 30, max: 3,  unlock: { id: 'appraise', lv: 1 }, pict: 'U7_newsign.png',    pos: [55, 70], desc: 'まだ見ぬカニの気配。未発見の種類が出やすくなる。気配もカニです。' },
+  { id: 'boss',     axis: 'collection', name: '偉いカニ対策班', base: 54, max: 10, unlock: { id: 'crit', lv: 1 },   pict: 'U7_counter_boss.png', pos: [66, 84], desc: 'ボスカニへの効きが良くなる。班員は全員カニです。' },
+  { id: 'shelf',    axis: 'collection', name: '図鑑の棚',     base: 66, max: 1,  unlock: { dex: 10 },               pict: 'U7_shelf.png',       pos: [40, 84], desc: '図鑑を置く棚。図鑑ボーナスの単価が上がる。棚の組立はカニです。' },
 ];
 const NODE_BY_ID = {};
 NODES.forEach((n) => { NODE_BY_ID[n.id] = n; });
-const BRANCHES = ['ハサミの枝', '群れの枝', '祭りの枝'];
+/* 盤面の線（§4.6）：軸内紐＝U9_rope／軸間前提線＝U9_path（道）／相乗線＝U9_synergy（朱の二重線＋結び目） */
+const NODE_EDGES = [
+  { from: 'power', to: 'crit', type: 'rope' }, { from: 'radius', to: 'auto', type: 'rope' },
+  { from: 'radius', to: 'powder', type: 'rope' }, { from: 'auto', to: 'spring', type: 'path' },
+  { from: 'spring', to: 'prep', type: 'rope' }, { from: 'spring', to: 'lure', type: 'rope' },
+  { from: 'fever', to: 'hours', type: 'path' }, { from: 'fever', to: 'gold', type: 'rope' },
+  { from: 'gold', to: 'nest', type: 'rope' }, { from: 'crit', to: 'boss', type: 'path' },
+  { from: 'appraise', to: 'newsign', type: 'rope' }, { from: 'boss', to: 'beckon', type: 'path' },
+];
+/* R1 結び目相乗（§3.7）：両端 Lv.1+ で点灯する */
+const SYNERGIES = [
+  { a: 'spring', b: 'radius', name: '満ち潮', desc: '連鎖半径 +0.20' },
+  { a: 'power', b: 'powder', name: '火薬庫', desc: '爆発ダメージ ×1.25' },
+  { a: 'appraise', b: 'newsign', name: '目利きの勘', desc: '特大の出現率 +1%' },
+];
+function synergyActive(s, board) {
+  const b = board || (S ? S.board : {});
+  return (b[s.a] || 0) >= 1 && (b[s.b] || 0) >= 1;
+}
 /* 全18ノードのセーブID（SAK-82 §5.1。I-2 で確定）。
    現行12ノードに加え、新規6ノード（beckon＝呼び込みの声／lure＝群れの呼び水／
    powder＝連鎖火薬／appraise＝目利きの目／newsign＝新種の気配／shelf＝図鑑の棚）は
@@ -191,12 +231,14 @@ function dexLabel(key) {
   const tier = TIER_BY_ID[parts[1]];
   return (sp ? sp.name : key) + (tier && tier.id !== 'normal' ? '（' + tier.name + '）' : '');
 }
-/* 収集軸の完成判定（R2・§3.7）：収集軸の全ノード Lv.1+ で図鑑ボーナスの単価が +1.5% になる。
-   収集軸は 目利きの目（appraise）／新種の気配（newsign）／偉いカニ対策班（boss）／図鑑の棚（shelf）。
-   appraise／newsign／shelf の購入UIは I-8 のため、それまでは boss 単独では完成しない */
-function axisCompleteCollect() {
-  return ['appraise', 'newsign', 'boss', 'shelf'].every((id) => nodeLv(id) >= 1);
+/* 軸完成の判定（R2・§3.7）：同軸の全ノード Lv.1+ で軸完成ボーナスが点く。
+   board を渡せば任意の盤面（購入前の仮盤面など）でも判定できる */
+function axisCompleteB(board, axisId) {
+  return NODES.filter((n) => n.axis === axisId).every((n) => (board[n.id] || 0) >= 1);
 }
+function axisComplete(axisId) { return S ? axisCompleteB(S.board, axisId) : false; }
+/* 収集軸の完成判定（R2・§3.7）：収集軸の全ノード Lv.1+ で図鑑ボーナスの単価が +1.5% になる */
+function axisCompleteCollect() { return axisComplete('collection'); }
 /* 図鑑ボーナス倍率（§3.5）：単価は通常+1%／R2収集軸完成+1.5%／図鑑の棚+2%（重なれば大きい方） */
 function dexBonusMult() {
   let per = 0.01;
@@ -255,14 +297,27 @@ function nodeLv(id) { return S.board[id] || 0; }
 function nodeUnlocked(n) {
   if (!n.unlock) return true;
   if (n.unlock.rank) return S.rank >= n.unlock.rank;
+  if (n.unlock.dex) return dexDiscoveredCount() >= n.unlock.dex;
   return nodeLv(n.unlock.id) >= n.unlock.lv;
 }
 /* 単価（円）：YP建て単価 ceil(解放価格 × 1.50^(Lv-1)) を切り上げてから ×100 する（§3.7・§2.3） */
 function nodeCost(n) { return Math.ceil(n.base * Math.pow(1.50, nodeLv(n.id))) * 100; }
 function prestigeMult() { return 1 + S.stones * 0.25; } // 永久倍率（価値側。§3.9）
 function fireMult() { return 1 + S.stones * 0.25; }     // 火力倍率（§3.3・§3.9。SAK-87：転生石を火力にも効かせる）
-function tapDamage() { return (1 + nodeLv('power') * 2) * fireMult(); } // タップダメージ（§3.3）
-function explosionDamage() { return tapDamage() * (1 + 0.25 * nodeLv('powder')); } // 爆発ダメージ（§3.3。連鎖火薬は I-8 まで Lv0）
+/* タップダメージ（§3.3）：(1＋2×握力Lv)×火力倍率。R2 火力軸完成で全ダメージ +10% が
+   ここに乗り、爆発・自動はタップダメージ経由で連動する（§3.7） */
+function tapDamage() {
+  let d = (1 + nodeLv('power') * 2) * fireMult();
+  if (axisComplete('power')) d *= 1.1;
+  return d;
+}
+/* 爆発ダメージ（§3.3）：タップダメージ ×(1＋0.25×連鎖火薬Lv)。
+   R1 相乗「火薬庫」（握力×連鎖火薬）点灯時は別枠で ×1.25（§3.7） */
+function explosionDamage() {
+  let d = tapDamage() * (1 + 0.25 * nodeLv('powder'));
+  if (nodeLv('power') >= 1 && nodeLv('powder') >= 1) d *= 1.25;
+  return d;
+}
 function chainRadius() {
   let r = 2.1 + nodeLv('radius') * 0.35;
   if (nodeLv('spring') >= 1 && nodeLv('radius') >= 1) r += 0.20; // R1 結び目相乗「満ち潮」（§3.7）
@@ -297,7 +352,12 @@ function feverDuration() { return 10 + nodeLv('fever') * 1.5; }
 /* フィーバー発動の連鎖数（§3.3。SAK-85 で 25→20）。
    本日のおすすめ「会議日和」の日は 15（§3.8。I-5 で接続） */
 function feverChainNeed() { return (run && run.daily === 'kaigi') ? 15 : 20; }
-function orderBonusMult() { return Math.min(1.5 + 0.1 * nodeLv('regular'), 2.1); } // 注文ボーナス（§2.2。効率軸完成 +0.1 は I-8）
+/* 注文ボーナス（§2.2）：1.5 ＋ 0.1×常連Lv ＋（R2 効率軸完成時 0.1）。上限 ×2.1 */
+function orderBonusMult() {
+  let m = 1.5 + 0.1 * nodeLv('regular');
+  if (axisComplete('efficiency')) m += 0.1;
+  return Math.min(m, 2.1);
+}
 /* 匹数注文の目標（§3.8・SAK-85）：段階基礎値（26／49／94／153／225）＋ (ランク−1) */
 function orderTarget() { return [26, 49, 94, 153, 190][Math.max(1, Math.min(5, S.scale)) - 1] + (S.rank - 1); } // 段階5基礎値は SAK-90 決定で 225→190
 
@@ -1458,12 +1518,9 @@ function keepTarget() {
   if (LOW_POWER) keep = Math.min(keep, 10);
   return keep;
 }
-/* 増殖軸の完成判定（R2・§3.7）：同軸の全ノード Lv.1+ で群れサイズ +1匹（常時）。
-   軸とノードの対応づけ（ノードボード再設計）は I-8。ここでは現行の群れの枝
-   （radius／auto／spring／prep の4ノード）で暫定判定する */
-function axisCompleteGrow() {
-  return ['radius', 'auto', 'spring', 'prep'].every((id) => nodeLv(id) >= 1);
-}
+/* 増殖軸の完成判定（R2・§3.7）：増殖軸の全ノード Lv.1+ で群れサイズ +1匹（常時）。
+   増殖軸は 湧き水／仕込み／営業時間／呼び込みの声／群れの呼び水（I-8 で §3.7 の対応づけに確定） */
+function axisCompleteGrow() { return axisComplete('growth'); }
 /* 群れサイズ（§3.2）：規模段階の表 ＋ 群れの呼び水（lure）+1匹／Lv ＋ 増殖軸完成 +1匹 */
 function groupSize() {
   const def = stageDef(S.scale);
@@ -1744,7 +1801,7 @@ function renderSettlement() {
       const pct = total > 0 ? Math.round(row.dopa / total * 100) : 0;
       const isTop = top && row.id === top.id;
       html += '<div class="settle-row' + (isTop ? ' top' : '') + '"><span class="settle-name">' + row.name + '</span>' +
-        (row.axis ? '<span class="settle-axis">' + row.axis + '</span>' : '') +
+        (row.axis ? '<span class="settle-axis">' + (AXIS_ICON_BY_NAME[row.axis] ? '<img class="settle-axis-icon" src="assets/parts/' + AXIS_ICON_BY_NAME[row.axis] + '" alt="">' : '') + row.axis + '</span>' : '') +
         '<span class="settle-count">' + row.count + '</span>' +
         '<span class="settle-dopa">' + fmtVal(Math.floor(row.dopa)) + 'ドパ</span>' +
         '<span class="settle-pct">' + pct + '%</span></div>' +
@@ -1798,17 +1855,28 @@ function renderSettlement() {
     acts.classList.toggle('hidden', sheetTab !== 'settle');
   }
 }
+const SHEET_TITLES = { board: '屋台ボード', dex: 'カニ図鑑', ach: '実績', office: '事務所', settle: '屋台の奥' };
 function switchSheetTab(name) {
   sheetTab = name;
   document.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
-  // 精算ビューは全画面（UI整理 §2.1）。固定バー類は表示中のビューにだけ出す
-  document.getElementById('sheet').classList.toggle('view-settle', name === 'settle');
+  // 精算ビューは全画面（UI整理 §2.1）。S4／S6 も §4.6・§4.7 の座標どおり全画面で出す。
+  // 固定バー類は表示中のビューにだけ出す
+  const sheet = document.getElementById('sheet');
+  sheet.classList.toggle('view-settle', name === 'settle');
+  sheet.classList.toggle('view-full', name === 'board' || name === 'dex');
+  document.getElementById('sheet-title').textContent = SHEET_TITLES[name] || '屋台の奥';
   document.getElementById('board-bar').classList.toggle('hidden', name !== 'board');
   const acts = document.getElementById('settle-actions');
   if (acts) acts.classList.toggle('hidden', !(name === 'settle' && lastSummary));
-  if (name === 'board') { renderBoard(); renderPlacement(); }
+  if (name === 'board') {
+    document.getElementById('board-main').classList.remove('hidden');
+    document.getElementById('place-view').classList.add('hidden');
+    renderBoard();
+  }
+  if (name === 'dex') renderDex();
   if (name === 'settle') renderSettlement();
+  refreshDexBadge();
 }
 function openSheet(name) {
   document.getElementById('sheet').classList.remove('hidden');
@@ -2483,120 +2551,389 @@ function renderAchievements() {
 }
 
 // ================= UI =================
-function nodeUnlockText(n) {
-  if (!n.unlock) return '';
-  if (n.unlock.rank) return '祭りランク ' + n.unlock.rank + ' 到達で解禁';
-  return '「' + NODE_BY_ID[n.unlock.id].name + '」Lv.' + n.unlock.lv + ' で解禁';
-}
-// 強化の効果量（§3）：木札への常時表示と購入ストリップの前値→後値で同じ実数を使う。書式は仕様固定
+// ノード単体の効果量（§3.7 の効果式そのまま）：詳細パネルの3段表示の①に使う。
+// 相乗・軸完成・式内連動の分は入れない（それは②③で別に数字を出す）
 function effectParts(id, lv) {
   switch (id) {
     case 'power':  return { label: 'タップ火力', value: fmtVal((1 + lv * 2) * fireMult()) + 'ダメージ' };
     case 'radius': return { label: '連鎖半径', value: (2.1 + lv * 0.35).toFixed(1) };
-    case 'crit':   return { label: '会心', value: fmtVal(Math.min(0.05 + lv * 0.03, 0.5) * 100) + '%・×5' };
-    case 'auto':   return { label: '自動', value: '毎秒 ' + fmtVal(lv * tapDamage() * 0.35) + 'ダメージ' };
+    case 'crit':   return { label: '会心', value: '率 ' + fmtVal(Math.min(0.05 + lv * 0.03, 0.5) * 100) + '%・ダメージ ×5' };
+    case 'auto':   return { label: '自動', value: '毎秒 ' + fmtVal(lv * (1 + nodeLv('power') * 2) * fireMult() * 0.35) + 'ダメージ' };
+    case 'powder': return { label: '爆発ダメージ', value: '×' + fmtVal(1 + 0.25 * lv) };
+    case 'spring': return { label: '補充間隔', value: '×' + fmtVal(1 - 0.05 * lv) };
+    case 'prep':   return { label: '仕込み', value: lv <= 0 ? 'なし' : '開店から ' + lv + '秒間、キープ先行' };
+    case 'hours':  return { label: '営業時間', value: fmtVal(40 + 2 * lv) + '秒' };
+    case 'beckon': return { label: 'ラストオーダー補充', value: lv >= 1 ? '後半値まで続く' : '止まる' };
+    case 'lure':   return { label: '群れサイズ', value: '+' + lv + '匹／群れ' };
     case 'fever':  return { label: 'フィーバー', value: '×' + fmtVal(3 + lv * 0.5) + '・' + fmtVal(10 + lv * 1.5) + '秒' };
     case 'gold':   return { label: '金カニ出現', value: fmtVal((0.02 + lv * 0.008) * 100) + '%' };
-    case 'boss':   return { label: 'ボスへの効き', value: 'ダメージ ×' + (1 + lv) };
-    case 'spring': return { label: '湧き間隔', value: '×' + fmtVal(1 - 0.05 * lv) };
     case 'nest':   return { label: '金カニ寿命', value: '+' + fmtVal(1.5 * lv) + '秒' };
-    case 'hours':  return { label: '営業時間', value: fmtVal(40 + 2 * lv) + '秒' };
-    case 'prep':   return { label: '仕込み', value: '開店5秒 ×' + fmtVal(1 - 0.1 * lv) };
     case 'regular': return { label: '注文ボーナス', value: '×' + fmtVal(1.5 + 0.1 * lv) };
+    case 'appraise': return { label: '大・特大の出現率', value: '大 +' + fmtVal(2 * lv) + '%／特大 +' + fmtVal(1 * lv) + '%' };
+    case 'newsign': return { label: '未発見の出現ウェイト', value: '×' + (1 + lv) };
+    case 'boss':   return { label: 'ボスへの効き', value: 'ダメージ ×' + (1 + lv) };
+    case 'shelf':  return { label: '図鑑ボーナス単価', value: lv >= 1 ? '+2%／エントリー' : '+1%／エントリー' };
   }
   return { label: '', value: '' };
 }
-// 購入の一拍（§3）：ゲームは止めず、強化タブ先頭の購入ストリップで前値→後値と既存descを見せる
-let buyStripTimer = null;
-function showBuyResult(u, lvBefore, lvAfter) {
-  const el = document.getElementById('buy-result');
-  if (!el) return;
-  const before = effectParts(u.id, lvBefore);
-  const after = effectParts(u.id, lvAfter);
-  el.innerHTML =
-    '<div class="buy-main">' + u.name + ' Lv.' + lvBefore + '→' + lvAfter + '／' +
-    after.label + ' ' + before.value + '→' + after.value + '</div>' +
-    '<div class="buy-desc">' + u.desc + '</div>';
-  el.classList.remove('hidden');
-  el.classList.add('fresh');
-  clearTimeout(buyStripTimer);
-  buyStripTimer = setTimeout(() => el.classList.remove('fresh'), 2200); // 強調は2.2秒だけ、文は次の購入まで残す
+/* 盤面の状態（board）から導出される実効値の一覧（§3.3・§3.7）。
+   詳細パネルの②③（サマリーの変化／相乗で動く数字）の前→後は、実盤面と仮盤面の
+   この一覧の差分で出す。実ゲーム側の計算式と一致させること（ハーネスで照合） */
+function derivedStats(board) {
+  const lv = (id) => board[id] || 0;
+  const tapPure = (1 + lv('power') * 2) * fireMult();
+  const tap = tapPure * (axisCompleteB(board, 'power') ? 1.1 : 1);
+  const explosion = tap * (1 + 0.25 * lv('powder')) * (lv('power') >= 1 && lv('powder') >= 1 ? 1.25 : 1);
+  const auto = lv('auto') * tap * 0.35;
+  const radius = 2.1 + 0.35 * lv('radius') + (lv('spring') >= 1 && lv('radius') >= 1 ? 0.2 : 0);
+  let refill = REFILL_BASE;
+  if (lv('spring') > 0) refill *= 1 - (S.place.spring === 'center' ? 0.05 : 0.025) * lv('spring');
+  refill = Math.max(refill, REFILL_FLOOR);
+  const gdef = stageDef(S.scale);
+  const groupBonus = lv('lure') + (axisCompleteB(board, 'growth') ? 1 : 0);
+  let dexPer = 0.01;
+  if (axisCompleteB(board, 'collection')) dexPer = 0.015;
+  if (lv('shelf') >= 1) dexPer = 0.02;
+  let big = S.scale >= 2 ? 0.05 * (S.scale - 1) : 0;
+  let huge = S.scale >= 5 ? 0.06 : S.scale >= 4 ? 0.03 : 0;
+  big += 0.02 * lv('appraise');
+  huge += 0.01 * lv('appraise');
+  if (lv('appraise') >= 1 && lv('newsign') >= 1) huge += 0.01;
+  let orderBonus = 1.5 + 0.1 * lv('regular');
+  if (axisCompleteB(board, 'efficiency')) orderBonus += 0.1;
+  orderBonus = Math.min(orderBonus, 2.1);
+  const totalLv = ALL_NODE_IDS.reduce((sum, id) => sum + (board[id] || 0), 0);
+  return [
+    { key: 'refill', axis: 'growth', label: '補充間隔', text: refill.toFixed(1) + '秒' },
+    { key: 'group', axis: 'growth', label: '群れサイズ', text: (gdef.group[0] + groupBonus) + '〜' + (gdef.group[1] + groupBonus) + '匹' },
+    { key: 'runtime', axis: 'growth', label: '営業時間', text: (40 + 2 * lv('hours')) + '秒' },
+    { key: 'tap', axis: 'power', label: 'タップ火力', text: fmtVal(tap) },
+    { key: 'explosion', axis: 'power', label: '爆発ダメージ', text: fmtVal(explosion) },
+    { key: 'radius', axis: 'power', label: '連鎖半径', text: radius.toFixed(1) },
+    { key: 'crit', axis: 'power', label: '会心率', text: fmtVal(Math.min(0.05 + lv('crit') * 0.03, 0.5) * 100) + '%' },
+    { key: 'auto', axis: 'power', label: '自動', text: '毎秒 ' + fmtVal(auto) },
+    { key: 'fever', axis: 'efficiency', label: 'フィーバー', text: '×' + fmtVal(3 + lv('fever') * 0.5) + '・' + fmtVal(10 + lv('fever') * 1.5) + '秒' },
+    { key: 'goldrate', axis: 'efficiency', label: '金カニ出現率', text: fmtVal((0.02 + lv('gold') * 0.008 + (lv('nest') >= 1 && S.place.nest !== 'center' ? 0.004 : 0)) * 100) + '%' },
+    { key: 'goldlife', axis: 'efficiency', label: '金カニ寿命', text: fmtVal(13 + (lv('nest') >= 1 ? (S.place.nest === 'center' ? 1.5 : 0.75) * lv('nest') : 0)) + '秒' },
+    { key: 'orderbonus', axis: 'efficiency', label: '注文ボーナス', text: '×' + fmtVal(orderBonus) },
+    { key: 'dexbonus', axis: 'collection', label: '図鑑ボーナス', text: '+' + Math.round(dexPer * dexDiscoveredCount() * 100) + '%（単価 +' + fmtVal(dexPer * 100) + '%）' },
+    { key: 'sizerates', axis: 'collection', label: '大・特大の出現率', text: '大 ' + fmtVal(big * 100) + '%／特大 ' + fmtVal(huge * 100) + '%' },
+    { key: 'bossdmg', axis: 'collection', label: 'ボスへのダメージ', text: '×' + (1 + lv('boss')) },
+    { key: 'nigiwai', axis: null, label: '賑わい', text: '+' + Math.round(Math.min(0.10, 0.01 * Math.floor(totalLv / 10)) * 100) + '%（総Lv ' + totalLv + '）' },
+  ];
 }
-/* 木札カード（UI整理 §3.3）：1行目 名前＋Lv、2行目 現在値、3行目 次の効果（前値→後値）、
-   下端に購入ボタン。価格はボタンの中にだけ出す。説明文（desc）は札に出さず購入ストリップで見せる */
-function boardCard(n) {
-  const lv = nodeLv(n.id);
-  const maxed = lv >= n.max;
-  const eff = effectParts(n.id, lv);
-  const card = document.createElement('div');
-  card.className = 'tag';
-  let html =
-    '<div class="tag-head"><span class="tag-name">' + n.name + '</span><span class="tag-lv2">Lv.' + lv + '</span></div>' +
-    '<div class="tag-now">いま ' + eff.label + ' ' + eff.value + '</div>';
-  if (maxed) {
-    card.classList.add('tag-max');
-    html += '<div class="tag-next">最大 Lv です</div>';
-  } else {
-    const next = effectParts(n.id, lv + 1);
-    const cost = nodeCost(n);
-    if (S.money < cost) card.classList.add('tag-blocked');
-    html += '<div class="tag-next">' + next.label + ' ' + eff.value + ' → ' + next.value + '</div>' +
-      '<button type="button" class="tag-buy"' + (S.money < cost ? ' disabled' : '') + '>' + fmt(cost) + ' 円で購入</button>';
-  }
-  card.innerHTML = html;
-  const buy = card.querySelector('.tag-buy');
-  if (buy) buy.addEventListener('click', () => {
-    const c = nodeCost(n);
-    if (S.money < c) return; // 足りない時はボタンが disabled（UI整理 §3.3）。ここは保険
-    const lvBefore = nodeLv(n.id);
-    S.money -= c; S.board[n.id]++;
-    if (n.place) S.placeUnlocked[n.id] = true; // 配置の解放状態は購入で立ち、のれん分け後も残る（§5.1）
-    sfxBuy();
-    showBuyResult(n, lvBefore, S.board[n.id]); // 購入フィードバックは購入ストリップへ（v3.2 §3をボードにも適用）
-    renderBoard(); renderPlacement(); updateUI(); saveGame();
-    syncAutoWorker();
-  });
-  return card;
+/* 軸サマリー帯の値（§4.6）：軸ごとに主値＋副値。購入前後の比較にも使う */
+function axisSummary(board) {
+  const st = {};
+  derivedStats(board).forEach((s) => { st[s.key] = s.text; });
+  const lv = (id) => board[id] || 0;
+  const gdef = stageDef(S.scale);
+  const nextStage = SCALE_STAGES[S.scale] || null;
+  return {
+    growth: { main: '補充 ' + st.refill, sub: '群れ ' + st.group + '・キープ ' + gdef.keep[0] + '／' + gdef.keep[1] + '匹' },
+    power: { main: 'タップ ' + st.tap, sub: '爆発 ' + st.explosion + '・自動 ' + st.auto.replace('毎秒 ', '') + '／秒' },
+    efficiency: { main: '変換 ×85', sub: '注文 ' + st.orderbonus + '・フィーバー ×' + fmtVal(3 + lv('fever') * 0.5) },
+    collection: { main: '図鑑 ' + dexDiscoveredCount() + '／20', sub: st.dexbonus.split('（')[0] + '・' + (nextStage ? '次の規模まで あと' + Math.max(0, nextStage.threshold - S.totalHarvest) + '匹' : 'カニ水産に到達') },
+  };
 }
-/* 解禁まで残り1ステップのロック札だけ、要約札の直前に実名で1枚出す（UI整理 §3.2 の例外） */
-function lockedCard(n) {
-  const div = document.createElement('div');
-  div.className = 'tag locked tag-unlock-next';
-  div.innerHTML = '<span><span class="tag-name">' + n.name + '</span>' +
-    '<div class="tag-desc">解禁条件：' + nodeUnlockText(n) + '。カニの人事です。</div></span>';
-  return div;
+/* ================= S4 ノードボード（§4.6・デザイン画像 S4） =================
+   軸サマリー帯＋養殖場マップ盤面＋詳細パネル。盤面は1画面固定・スクロールなし。
+   ノードは U6 丸札（軸）→ U7 ピクト → U8 状態オーバーレイの順に重ねる（フェーズB README） */
+let boardSel = 'power';       // 選択中のノードID
+let buyFlash = null;          // 購入直後の結果表示（§4.6：2.2秒だけパネルが結果表示に替わる）
+let buyFlashTimer = null;
+function nodeUnlockText(n) {
+  if (!n.unlock) return '';
+  if (n.unlock.rank) return '祭りランク ' + n.unlock.rank + ' 到達で解禁';
+  if (n.unlock.dex) return '図鑑 ' + n.unlock.dex + 'エントリー発見で解禁';
+  return '「' + NODE_BY_ID[n.unlock.id].name + '」Lv.' + n.unlock.lv + ' で解禁';
 }
 function renderBoard() {
-  // 要約行は「祭りランク／営業日数」の2項目だけ（UI整理 §3.4）。お金は下端固定バーが正（§3.1）
-  const sumEl = document.getElementById('board-summary');
-  if (sumEl) sumEl.textContent = '祭りランク ' + S.rank + ' ／ 営業 ' + S.runCount + '日目';
   const barYp = document.getElementById('board-bar-yp');
   if (barYp) barYp.textContent = 'お金 ' + fmtInt(S.money) + '円';
+  renderAxisSummary();
+  renderBoardMap();
+  renderNodePanel();
+}
+/* 軸サマリー帯（§4.6）：4列グリッド。軸名＋主値（大きく）＋副値。軸完成時は列に藍の印 */
+function renderAxisSummary() {
+  const el = document.getElementById('axis-summary');
+  if (!el) return;
+  const sum = axisSummary(S.board);
+  el.innerHTML = AXES.map((a) => {
+    const s = sum[a.id];
+    const done = axisComplete(a.id);
+    return '<div class="axis-col' + (done ? ' complete' : '') + '">' +
+      '<div class="axis-name"><img class="axis-icon" src="assets/parts/' + a.u10 + '" alt="">' + a.name +
+      (done ? '<span class="axis-done">軸完成</span>' : '') + '</div>' +
+      '<div class="axis-main">' + s.main + '</div>' +
+      '<div class="axis-sub">' + s.sub + '</div></div>';
+  }).join('');
+}
+/* 盤面：ゾーン名札（U11）＋線（U9）＋ノード丸札。線はノード中心を実測して引く */
+const ZONE_POS = {
+  efficiency: { left: '50%', top: '2px', transform: 'translateX(-50%)' },
+  growth: { left: '4px', bottom: '4px' },
+  power: { right: '4px', top: '4px' },
+  collection: { left: '50%', bottom: '4px', transform: 'translateX(-50%)' },
+};
+function renderBoardMap() {
+  const zones = document.getElementById('board-zones');
   const box = document.getElementById('board-nodes');
-  if (!box) return;
+  if (!zones || !box) return;
+  zones.innerHTML = AXES.map((a) => {
+    const p = ZONE_POS[a.id];
+    const style = Object.keys(p).map((k) => k + ':' + p[k]).join(';');
+    return '<div class="zone-tag" style="' + style + '"><img src="assets/parts/' + a.u11 + '" alt="">' +
+      '<span class="zone-name">' + a.name + '</span></div>';
+  }).join('');
   box.innerHTML = '';
-  BRANCHES.forEach((branch) => {
-    const h = document.createElement('div');
-    h.className = 'branch-title';
-    h.textContent = branch;
-    box.appendChild(h);
-    const nodes = NODES.filter((n) => n.branch === branch);
-    nodes.filter((n) => nodeUnlocked(n)).forEach((n) => box.appendChild(boardCard(n)));
-    // ロック札は枝ごとに要約札1枚へ畳む（UI整理 §3.2）。同文の解禁条件を札ごとに繰り返さない
-    const locked = nodes.filter((n) => !nodeUnlocked(n));
-    if (locked.length) {
-      const near = locked.find((n) => n.unlock && n.unlock.id &&
-        nodeUnlocked(NODE_BY_ID[n.unlock.id]) && nodeLv(n.unlock.id) === n.unlock.lv - 1);
-      if (near) box.appendChild(lockedCard(near)); // 枝ごとに最大1枚
-      const next = locked[0];
-      const sum = document.createElement('div');
-      sum.className = 'tag locked tag-summary';
-      sum.innerHTML = '<span><span class="tag-name">まだ見ぬ木札 ' + locked.length + '枚</span>' +
-        '<div class="tag-desc">次は『' + next.name + '』（' + nodeUnlockText(next) + '）</div></span>';
-      box.appendChild(sum);
+  NODES.forEach((n) => {
+    const lv = nodeLv(n.id);
+    const unlocked = nodeUnlocked(n);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bnode' + (boardSel === n.id ? ' selected' : '') + (!unlocked ? ' locked' : '');
+    btn.style.left = n.pos[0] + '%';
+    btn.style.top = n.pos[1] + '%';
+    btn.setAttribute('aria-label', n.name + ' Lv.' + lv);
+    let state = '';
+    if (!unlocked) state = '<img class="bnode-state" src="assets/parts/U8_locked.png" alt="">';
+    else {
+      if (lv >= n.max) state += '<img class="bnode-state" src="assets/parts/U8_maximum.png" alt="">';
+      else if (lv >= 1) state += '<img class="bnode-state" src="assets/parts/U8_owned.png" alt="">';
+      else state += '<img class="bnode-state" src="assets/parts/U8_available.png" alt="">';
+      if (boardSel === n.id) state += '<img class="bnode-state" src="assets/parts/U8_selected.png" alt="">';
     }
+    btn.innerHTML = '<img class="bnode-base" src="assets/parts/' + AXIS_BY_ID[n.axis].u6 + '" alt="">' +
+      '<img class="bnode-pict" src="assets/parts/' + n.pict + '" alt="">' + state +
+      (lv > 0 ? '<span class="bnode-lv">Lv.' + lv + '</span>' : '');
+    btn.addEventListener('click', () => { boardSel = n.id; buyFlash = null; renderBoardMap(); renderNodePanel(); });
+    box.appendChild(btn);
+  });
+  requestAnimationFrame(drawBoardLines);
+}
+/* 線の描画：前提線（軸内＝紐／軸間＝道）と相乗線（朱の二重線）。
+   相乗線は未点灯でも薄く出し、点灯で朱く太くする（先が見える形） */
+function drawBoardLines() {
+  const map = document.getElementById('board-map');
+  const layer = document.getElementById('board-lines');
+  if (!map || !layer) return;
+  const W = map.clientWidth, H = map.clientHeight;
+  if (!W || !H) return;
+  const center = (id) => {
+    const n = NODE_BY_ID[id];
+    return { x: n.pos[0] / 100 * W, y: n.pos[1] / 100 * H };
+  };
+  const mk = (p, q, img, h, opacity) => {
+    const dx = q.x - p.x, dy = q.y - p.y;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+    return '<div class="board-line" style="left:' + p.x + 'px;top:' + (p.y - h / 2) + 'px;width:' + len +
+      'px;height:' + h + 'px;opacity:' + opacity + ';transform:rotate(' + ang + 'deg);background-image:url(assets/parts/' + img + ')"></div>';
+  };
+  let html = '';
+  NODE_EDGES.forEach((e) => {
+    html += mk(center(e.from), center(e.to), e.type === 'path' ? 'U9_path.png' : 'U9_rope.png', e.type === 'path' ? 10 : 14, 0.85);
+  });
+  SYNERGIES.forEach((s) => {
+    if (s.a === 'appraise' && s.b === 'newsign') return; // 前提線と重なるペアは、点灯時に結び目札だけ重ねる
+    html += mk(center(s.a), center(s.b), 'U9_synergy.png', 15, synergyActive(s) ? 1 : 0.3);
+  });
+  layer.innerHTML = html;
+  // 目利きの勘（appraise×newsign）が点灯したら、前提線の中央に結び目を重ねる
+  const kan = SYNERGIES[2];
+  if (synergyActive(kan)) {
+    const p = center(kan.a), q = center(kan.b);
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+    layer.innerHTML += '<img class="synergy-knot" src="assets/parts/U9_synergy.png" alt="" style="left:' + (mx - 24) + 'px;top:' + (my - 8) + 'px">';
+  }
+}
+/* 詳細パネル（§4.6）：名前＋Lv／desc／3段表示（①単体 前→後 ②サマリーの変化 ③相乗で動く他軸の数字）。
+   価格は購入ボタンの中にだけ出す。購入直後の2.2秒は結果表示に切り替わる */
+function renderNodePanel() {
+  const el = document.getElementById('node-panel');
+  if (!el) return;
+  const n = NODE_BY_ID[boardSel] || NODES[0];
+  const lv = nodeLv(n.id);
+  // 購入直後の結果表示（同じパネルが 2.2 秒だけ切り替わる）
+  if (buyFlash && buyFlash.id === n.id && Date.now() - buyFlash.at < 2200) {
+    el.innerHTML = '<div class="panel-head"><span class="panel-name">' + n.name + '</span>' +
+      '<span class="panel-lv">Lv.' + buyFlash.before + ' → ' + buyFlash.after + '</span></div>' +
+      '<div class="panel-changes">' + buyFlash.lines.map((t) => '<div>' + t + '</div>').join('') + '</div>' +
+      '<div class="panel-desc">' + n.desc + '</div>';
+    return;
+  }
+  const unlocked = nodeUnlocked(n);
+  const maxed = lv >= n.max;
+  let html = '<div class="panel-head"><span class="panel-name">' + n.name + '</span>' +
+    '<span class="panel-lv">Lv.' + lv + '／最大 ' + n.max + '</span>' +
+    '<span class="panel-axis"><img class="axis-icon" src="assets/parts/' + AXIS_BY_ID[n.axis].u10 + '" alt="">' + AXIS_BY_ID[n.axis].name + '軸</span></div>' +
+    '<div class="panel-desc">' + n.desc + '</div>';
+  if (!unlocked) {
+    const eff = effectParts(n.id, 1);
+    html += '<div class="panel-locked">解禁条件：' + nodeUnlockText(n) + '</div>' +
+      '<div class="panel-step">買えるようになると：' + eff.label + ' ' + eff.value + '</div>';
+  } else if (maxed) {
+    const eff = effectParts(n.id, lv);
+    html += '<div class="panel-step">いま：' + eff.label + ' ' + eff.value + '</div>' +
+      '<div class="panel-locked">最大 Lv です</div>';
+  } else {
+    const after = Object.assign({}, S.board);
+    after[n.id] = lv + 1;
+    const effB = effectParts(n.id, lv), effA = effectParts(n.id, lv + 1);
+    html += '<div class="panel-step">① ' + effA.label + '　' + effB.value + ' → ' + effA.value + '</div>';
+    // ② サマリーの変化（自軸の帯の主値・副値）
+    const sumB = axisSummary(S.board)[n.axis], sumA = axisSummary(after)[n.axis];
+    const sumLines = [];
+    if (sumB.main !== sumA.main) sumLines.push(sumB.main + ' → ' + sumA.main);
+    if (sumB.sub !== sumA.sub) sumLines.push(sumB.sub + ' → ' + sumA.sub);
+    if (sumLines.length) html += '<div class="panel-step">② サマリー　' + sumLines.join('／') + '</div>';
+    // ③ 相乗・連動で動く数字（サマリーに載らない実効値の差分＋相乗の点灯＋軸完成）
+    const stB = derivedStats(S.board), stA = derivedStats(after);
+    const covered = { growth: ['refill', 'group'], power: ['tap', 'explosion', 'auto'], efficiency: ['orderbonus', 'fever'], collection: ['dexbonus'] }[n.axis];
+    const lines = [];
+    stA.forEach((s, i) => {
+      if (s.text === stB[i].text) return;
+      if (covered.includes(s.key)) return; // 自軸サマリーに載る数字は②で出した
+      if (s.label === effA.label) return; // ノード単体の効果そのものは①で出した
+      lines.push(s.label + ' ' + stB[i].text + ' → ' + s.text);
+    });
+    SYNERGIES.forEach((s) => {
+      if (!synergyActive(s, S.board) && synergyActive(s, after)) lines.push('相乗「' + s.name + '」点灯：' + s.desc);
+    });
+    AXES.forEach((a) => {
+      if (!axisCompleteB(S.board, a.id) && axisCompleteB(after, a.id)) lines.push(a.name + '軸 完成！');
+    });
+    if (lines.length) html += '<div class="panel-step">③ ' + lines.join('／') + '</div>';
+    const cost = nodeCost(n);
+    html += '<button type="button" class="tag-buy panel-buy"' + (S.money < cost ? ' disabled' : '') + '>' + fmt(cost) + ' 円で購入</button>';
+  }
+  if (n.place && lv >= 1) html += '<button type="button" class="panel-place" id="btn-to-place">置き場所を変える</button>';
+  el.innerHTML = html;
+  const buy = el.querySelector('.panel-buy');
+  if (buy) buy.addEventListener('click', () => buyNode(n));
+  const toPlace = el.querySelector('#btn-to-place');
+  if (toPlace) toPlace.addEventListener('click', () => {
+    document.getElementById('board-main').classList.add('hidden');
+    document.getElementById('place-view').classList.remove('hidden');
+    renderPlacement();
   });
 }
+/* 購入の確定（§4.6）：お金→Lv→配置の解放状態。フィードバックは詳細パネルの結果表示で見せる */
+function buyNode(n) {
+  const cost = nodeCost(n);
+  if (S.money < cost || nodeLv(n.id) >= n.max || !nodeUnlocked(n)) return;
+  const lvBefore = nodeLv(n.id);
+  const stB = derivedStats(S.board);
+  S.money -= cost; S.board[n.id]++;
+  if (n.place) S.placeUnlocked[n.id] = true; // 配置の解放状態は購入で立ち、のれん分け後も残る（§5.1）
+  const stA = derivedStats(S.board);
+  const lines = [];
+  const effB = effectParts(n.id, lvBefore), effA = effectParts(n.id, lvBefore + 1);
+  lines.push(effA.label + ' ' + effB.value + ' → ' + effA.value);
+  stA.forEach((s, i) => { if (s.text !== stB[i].text && s.label !== effA.label) lines.push(s.label + ' ' + stB[i].text + ' → ' + s.text); });
+  SYNERGIES.forEach((s) => {
+    const before = (S.board[s.a] - (s.a === n.id ? 1 : 0) >= 1) && (S.board[s.b] - (s.b === n.id ? 1 : 0) >= 1);
+    if (!before && synergyActive(s)) lines.push('相乗「' + s.name + '」点灯：' + s.desc);
+  });
+  buyFlash = { id: n.id, before: lvBefore, after: lvBefore + 1, at: Date.now(), lines };
+  sfxBuy();
+  renderBoard(); updateUI(); saveGame();
+  syncAutoWorker();
+  clearTimeout(buyFlashTimer);
+  buyFlashTimer = setTimeout(() => { buyFlash = null; renderNodePanel(); }, 2300);
+}
+/* ================= S6 図鑑（§4.7・デザイン画像 S6） =================
+   図鑑ボーナス帯（U5 旗に生テキスト）→種類ごとの行。ポートレートは U1 を 72px 級で出す
+   （SAK-88 §5.4：56px→72px、行高 92px）。未発見はシルエット＋出現条件 */
+const DEX_PORTRAITS = { hime: 'U1_hime.png', aka: 'U1_red.png', mikan: 'U1_mikan.png', beni: 'U1_beni.png', numa: 'U1_numa.png', murasaki: 'U1_murasaki.png', gold: 'U1_gold.png', boss: 'U1_boss.png' };
+/* 図鑑の「いまの火力では ○発」（§3.5）：実効発数 = ceil(個体HP ÷ (タップダメージ × (1＋会心率×4))) */
+function dexHits(hp, bossTarget) {
+  let dmg = tapDamage() * (1 + critChance() * 4);
+  if (bossTarget) dmg *= (1 + nodeLv('boss'));
+  return Math.max(1, Math.ceil(hp / dmg));
+}
+function refreshDexBadge() {
+  const badge = document.getElementById('dex-badge');
+  if (!badge || !S) return;
+  const n = (S.dexUnseen || []).length;
+  badge.textContent = n > 0 ? String(n) : '';
+  badge.classList.toggle('hidden', n === 0);
+}
+function renderDex() {
+  const band = document.getElementById('dex-band');
+  const list = document.getElementById('dex-list');
+  if (!band || !list) return;
+  const found = dexDiscoveredCount();
+  const pct = Math.round((dexBonusMult() - 1) * 100);
+  const nextStage = SCALE_STAGES[S.scale] || null;
+  band.innerHTML = '<span>発見 <b>' + found + '／20</b></span><span class="dex-band-sep">／</span>' +
+    '<span>図鑑ボーナス <b>+' + pct + '%</b> 適用中</span><span class="dex-band-sep">／</span>' +
+    (nextStage
+      ? '<span>次の規模まで <b>あと' + Math.max(0, nextStage.threshold - S.totalHarvest) + '匹</b></span>'
+      : '<span><b>カニ水産</b>に到達</span>');
+  const unseen = new Set(S.dexUnseen || []);
+  const isFresh = (speciesId) => SIZE_TIERS.some((t) => unseen.has(dexKey(speciesId, t.id))) || unseen.has(speciesId);
+  let html = '';
+  SPECIES.forEach((sp) => {
+    const entries = SIZE_TIERS.map((t) => S.dex[dexKey(sp.id, t.id)] || { found: false, count: 0, maxCm: 0 });
+    const anyFound = entries.some((e) => e.found);
+    const total = entries.reduce((s, e) => s + e.count, 0);
+    const maxCm = Math.max.apply(null, entries.map((e) => e.maxCm));
+    const appears = S.scale >= sp.stage;
+    html += '<div class="dex-row' + (isFresh(sp.id) ? ' fresh' : '') + '">';
+    html += '<div class="dex-portrait"><img src="assets/parts/' + DEX_PORTRAITS[sp.id] + '" alt=""' + (anyFound ? '' : ' class="dex-silhouette"') + '>' +
+      (!anyFound ? '<img class="dex-unknown" src="assets/parts/U2_unknown_tag.png" alt="">' : '') + '</div>';
+    html += '<div class="dex-main">';
+    if (anyFound) {
+      html += '<div class="dex-name">' + sp.name + '<span class="dex-base">硬さ＝値段 ' + sp.hp + 'ドパ</span></div>';
+      html += '<div class="dex-stamps">' + entries.map((e, i) => {
+        const t = SIZE_TIERS[i];
+        if (t.id === 'huge' && e.found) return '<span class="dex-stamp found"><img class="dex-stamp-img" src="assets/parts/U3_extra_large_stamp.png" alt="">特大</span>';
+        return '<span class="dex-stamp' + (e.found ? ' found' : '') + '"><span class="dex-dot"></span>' + (t.name || '通常') + '</span>';
+      }).join('') + '</div>';
+      html += '<div class="dex-nums">累計 ' + fmtInt(total) + '匹 ／ 最大 甲幅' + (maxCm > 0 ? maxCm.toFixed(1) + 'cm' : '—') + '</div>';
+      html += '<div class="dex-nums">いまの火力では ' + dexHits(crabStats(sp.id, 'normal', S.scale).hp, false) + '発 ／ ' +
+        (total >= 100 ? '目利き +10% 適用中' : '目利きまで あと' + (100 - total) + '匹') + '</div>';
+    } else {
+      html += '<div class="dex-name unknown">？？？ガニ</div>';
+      html += '<div class="dex-stamps">' + SIZE_TIERS.map((t) => '<span class="dex-stamp"><span class="dex-dot"></span>' + (t.name || '通常') + '</span>').join('') + '</div>';
+      html += '<div class="dex-nums">累計 0匹 ／ 最大 甲幅—</div>';
+      html += '<div class="dex-nums">' + (appears ? 'まだ見つかっていません' : '規模段階' + sp.stage + '（' + stageDef(sp.stage).name + '）から') + '</div>';
+    }
+    html += '</div></div>';
+  });
+  // 金カニ・偉いカニは段階印を持たず「特別」の1印だけ（§4.7）
+  const specials = [
+    { id: 'gold', name: '金カニ', cond: 'まれに出現（目撃情報で確率アップ）', hits: () => dexHits(GOLD_DEF.hp, false), tail: '特別なカニ（収穫でバフ）' },
+    { id: 'boss', name: '偉いカニ', cond: '祭りランク3から来店', hits: () => dexHits(bossMaxHp(), true), tail: '対策班込みの発数' },
+  ];
+  specials.forEach((sp) => {
+    const e = S.dex[sp.id] || { found: false, count: 0, maxCm: 0 };
+    html += '<div class="dex-row' + (unseen.has(sp.id) ? ' fresh' : '') + '">';
+    html += '<div class="dex-portrait"><img src="assets/parts/' + DEX_PORTRAITS[sp.id] + '" alt=""' + (e.found ? '' : ' class="dex-silhouette"') + '>' +
+      (!e.found ? '<img class="dex-unknown" src="assets/parts/U2_unknown_tag.png" alt="">' : '') + '</div>';
+    html += '<div class="dex-main">';
+    html += '<div class="dex-name' + (e.found ? '' : ' unknown') + '">' + (e.found ? sp.name : '？？？ガニ') + '<span class="dex-special">☆ 特別</span></div>';
+    if (e.found) {
+      html += '<div class="dex-nums">累計 ' + fmtInt(e.count) + '匹 ／ 最大 甲幅' + (e.maxCm > 0 ? e.maxCm.toFixed(1) + 'cm' : '—') + '</div>';
+      html += '<div class="dex-nums">いまの火力では ' + sp.hits() + '発 ／ ' + sp.tail + '</div>';
+    } else {
+      html += '<div class="dex-nums">累計 0匹 ／ 最大 甲幅—</div>';
+      html += '<div class="dex-nums">' + sp.cond + '</div>';
+    }
+    html += '</div></div>';
+  });
+  list.innerHTML = html;
+  // 未閲覧の発見は、図鑑を開いたこの表示で消化する（§4.1：開いたらバッジが消える）
+  if (S.dexUnseen && S.dexUnseen.length) {
+    S.dexUnseen = [];
+    saveGame();
+    refreshDexBadge();
+  }
+}
+
 /* 配置（§6.5）：配置ノード2種×浜の3地点の3択。変更はラン間だけ・無料・何度でも */
 const PLACE_DEFS = [
   { id: 'spring', name: 'カニの湧き水', center: '中央：間隔短縮が素直に効く', side: '左右：間隔短縮は半分、その側に湧いたカニの連鎖半径 +0.3' },
@@ -3119,7 +3456,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build S0S3R\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-8\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3268,6 +3605,12 @@ async function init() {
     btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
   });
   document.getElementById('btn-start-run2').addEventListener('click', startRun);
+  document.getElementById('btn-place-back').addEventListener('click', () => {
+    document.getElementById('place-view').classList.add('hidden');
+    document.getElementById('board-main').classList.remove('hidden');
+    renderBoard();
+  });
+  window.addEventListener('resize', () => { if (sheetTab === 'board') drawBoardLines(); });
   document.getElementById('btn-title-start').addEventListener('click', startRun);
   document.getElementById('btn-title-board').addEventListener('click', () => openSheet('board'));
 
