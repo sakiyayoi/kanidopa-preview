@@ -145,13 +145,14 @@ SIZE_TIERS.forEach((t) => { TIER_BY_ID[t.id] = t; });
 /* 規模段階（§3.6）：解放条件は累計収穫数。転生でも消えない（決定3）。
    group／keep は §3.2 の群れサイズと最低キープ（I-4 のスポーンディレクターが使う）。
    group／keep の値は SAK-88 §4.4 の新表（カニ大型化に合わせた密度引き下げ）で、
-   経済の再検は SAK-90（補充3.6秒とのセットで確定） */
+   経済の再検は SAK-90（補充3.6秒とのセットで確定）。
+   keep は 2026-12-19 の再大型化（17%）に合わせ同居上限 11 と整合する範囲へ引き下げ */
 const SCALE_STAGES = [
-  { name: '浜の片隅',     threshold: 0,     mult: 1.0, group: [3, 4],  keep: [6, 8] },
-  { name: '小さな養殖場', threshold: 240,   mult: 1.6, group: [4, 5],  keep: [7, 10] },
-  { name: '養殖場',       threshold: 1100,  mult: 2.5, group: [4, 6],  keep: [8, 11] },
-  { name: '大きな養殖場', threshold: 4600,  mult: 3.8, group: [5, 6],  keep: [9, 12] },
-  { name: 'カニ水産',     threshold: 14000, mult: 5.5, group: [5, 7],  keep: [10, 14] },
+  { name: '浜の片隅',     threshold: 0,     mult: 1.0, group: [3, 4],  keep: [5, 7] },
+  { name: '小さな養殖場', threshold: 240,   mult: 1.6, group: [4, 5],  keep: [6, 9] },
+  { name: '養殖場',       threshold: 1100,  mult: 2.5, group: [4, 6],  keep: [7, 10] },
+  { name: '大きな養殖場', threshold: 4600,  mult: 3.8, group: [5, 6],  keep: [8, 10] },
+  { name: 'カニ水産',     threshold: 14000, mult: 5.5, group: [5, 7],  keep: [9, 11] },
 ];
 const PRICE_COEF = 1.0; // 値段係数（§2.5：経済の唯一の調整ノブ。初期値1.0、調整幅0.8〜2.0）
 function scaleStageFor(totalHarvest) {
@@ -880,7 +881,7 @@ function blobShadowTexture() {
    旧モデルの補正コード（ロッキング／bob／呼吸／首振り）は本物のアニメーションと
    二重に動いて嘘になるため全廃した（DESIGN_SPEC 見た目改訂 §2）。
    読み込みに失敗した場合はプリミティブ組み立てへは戻らず、再試行し、駄目ならその旨を知らせる。 */
-const CRAB_BASE_WIDTH = 1.38;   // 通常カニ（アカ）の目標の幅（ワールド単位）。SAK-88 §4.2：画面幅の12%（カメラの見える幅 11.5 × 0.12）。旧 0.60（SAK-77）は画面幅の約5.2%しかなく「小さくて何をしているか分からない」の主因だった
+const CRAB_BASE_WIDTH = 1.955;  // 通常カニ（アカ）の目標の幅（ワールド単位）。2026-12-19 本人の実機指示「カニの見た目が小さいのを何とかしたい」を受け、SAK-88 §4.2 の画面幅12%（1.38）を 17%（カメラの見える幅 11.5 × 0.17）へ引き上げ。最小種ヒメ（種倍率0.85）でも 14.45% となり旧基準種（12%）より大きい。種倍率・大きさ段階の倍率関係は不変
 // 寸法は直書きせず、ロード時に Box3 で実測してここへ入れる（見た目改訂 §7-1）
 let CRAB_NATIVE_WIDTH = 0.5529; // 初期値は取得時の実測（SOURCE.md）。ロード時に再実測して上書きする
 let CRAB_DIMS = { w: 0.5529, h: 0.1484, d: 0.4723, foot: 0 }; // foot = -min.y（足元の持ち上げ量）
@@ -1102,15 +1103,17 @@ const LOW_POWER = (() => {
     return cores <= 4 || mem <= 3 || (small && cores <= 6);
   } catch (e) { return false; }
 })();
-const MAX_CRABS = LOW_POWER ? 10 : 14; // 同居上限。SAK-88 §4.4：カニ大型化（占有面積 約5.3倍）に合わせ「密度より大きさ優先」で 22→14（低負荷 14→10）。経済の再検は SAK-90
+const MAX_CRABS = LOW_POWER ? 8 : 11; // 同居上限。2026-12-19 の再大型化（12%→17%、占有面積は約2倍）で場が埋まり切らないよう 14→11（低負荷 10→8）。総占有は従来比 約1.6倍で「わらわら感」は増す側に倒す
 const FIELD_HALF = 4.5; // カニの活動範囲（±）。端で半分切れない内側マージン込み
-const MAX_PARTICLES = LOW_POWER ? 260 : 480;
+const MAX_PARTICLES = LOW_POWER ? 450 : 900; // 2026-12-19 エフェクト派手化で粒子量を増やした分、上限も引き上げ（低負荷 260→450）
 let scene, camera, renderer, raycaster, pointerV;
 let crabs = [];
 let particles = [];
 let trauma = 0;
 let hitstopUntil = 0;
 let slowUntil = 0; // v3.2：フィーバー予告のスロー終了時刻（§2）
+let feverGlowOn = false;   // フィーバー中の縁光（body.fever-on）の現在値
+let feverSparkTimer = 0;   // フィーバー中に金の粒を舞わせる間隔タイマ
 let camBase = null;
 let clouds = [];
 let foamStrip = null;
@@ -1530,7 +1533,7 @@ function keepTarget() {
     if (nodeLv('prep') > 0 && run.t < Math.min(5, nodeLv('prep') * 1)) keep = def.keep[1];
   } else if (tn < 20) keep = def.keep[0];
   else keep = def.keep[1];
-  if (LOW_POWER) keep = Math.min(keep, 10);
+  if (LOW_POWER) keep = Math.min(keep, 8); // 低負荷の同居上限8（2026-12-19 再大型化）に合わせる
   return keep;
 }
 /* 増殖軸の完成判定（R2・§3.7）：増殖軸の全ノード Lv.1+ で群れサイズ +1匹（常時）。
@@ -2090,32 +2093,70 @@ function removeCrab(crab) {
 function spawnParticles(pos, colorHex, count, big) {
   for (let i = 0; i < count; i++) {
     if (particles.length >= MAX_PARTICLES) break;
-    const size = big ? 0.16 + Math.random() * 0.14 : 0.07 + Math.random() * 0.09;
+    // 2026-12-19 派手化：粒を大きく・速く・長く飛ばす。半数は平たく潰して「甲羅の破片」らしくする
+    const size = big ? 0.22 + Math.random() * 0.2 : 0.1 + Math.random() * 0.12;
     const m = new THREE.Mesh(
       new THREE.BoxGeometry(size, size, size),
       new THREE.MeshBasicMaterial({ color: colorHex })
     );
+    if (Math.random() < 0.5) m.scale.set(1.3, 0.35, 1.3); // 破片（平たい欠け）
     m.position.copy(pos);
     scene.add(m);
-    const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 2.6;
+    const a = Math.random() * Math.PI * 2, r = 1.6 + Math.random() * 3.6;
     particles.push({
       mesh: m,
-      vel: new THREE.Vector3(Math.cos(a) * r, 2 + Math.random() * 3.2, Math.sin(a) * r),
-      life: 0.55 + Math.random() * 0.4,
+      vel: new THREE.Vector3(Math.cos(a) * r, 2.6 + Math.random() * 4.2, Math.sin(a) * r),
+      life: 0.7 + Math.random() * 0.5,
     });
   }
 }
 // 連鎖の波及が見える光の輪
+// 2026-12-19 派手化：本輪＋少し遅れて追う二重輪＋地面の閃光（円盤）の3点セットにする。
+// rings の各要素は { mesh, life, dur, delay, expand } を持つ（expand=false は閃光円盤：広がらず縮む）
 let rings = [];
 function spawnRing(pos, gold) {
-  const m = new THREE.Mesh(
-    new THREE.RingGeometry(0.85, 1.0, 40),
-    new THREE.MeshBasicMaterial({ color: gold ? 0xf2c230 : 0xfff6da, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  const color = gold ? 0xf2c230 : 0xfff6da;
+  const mk = (delay, dur, expand, opacity, inner, outer) => {
+    const m = new THREE.Mesh(
+      new THREE.RingGeometry(inner, outer, 40),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(pos.x, 0.06, pos.z);
+    if (delay > 0) m.visible = false;
+    scene.add(m);
+    rings.push({ mesh: m, life: dur, dur, delay, expand });
+  };
+  mk(0, 0.45, true, 0.9, 0.85, 1.0);        // 本輪：連鎖半径まで広がる
+  mk(0.09, 0.5, true, 0.65, 0.9, 1.0);      // 二重輪：少し遅れて追う
+  // 閃光円盤：その場で明るく弾けてすぐ消える（広がらない）
+  const f = new THREE.Mesh(
+    new THREE.CircleGeometry(1.0, 32),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })
   );
+  f.rotation.x = -Math.PI / 2;
+  f.position.set(pos.x, 0.055, pos.z);
+  scene.add(f);
+  rings.push({ mesh: f, life: 0.2, dur: 0.2, delay: 0, expand: false });
+}
+/* 連鎖の繋がり（2026-12-19 派手化）：爆発の起点から巻き込んだ個体へ、地面に帯を引いて
+   「どこからどこへ伝わったか」を見せる。帯は短時間で消える */
+let chainRibbons = [];
+let ribbonGeo = null; // 初回使用時に作る（ハーネスの切り出し評価で THREE 未定義にならないため）
+function spawnChainRibbon(from, to, gold) {
+  if (!ribbonGeo) ribbonGeo = new THREE.PlaneGeometry(1, 1);
+  const dx = to.x - from.x, dz = to.z - from.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.2) return;
+  const m = new THREE.Mesh(ribbonGeo,
+    new THREE.MeshBasicMaterial({ color: gold ? 0xf2c230 : 0xfff6da, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
   m.rotation.x = -Math.PI / 2;
-  m.position.set(pos.x, 0.06, pos.z);
+  m.rotation.z = -Math.atan2(dz, dx);
+  m.position.set((from.x + to.x) / 2, 0.07, (from.z + to.z) / 2);
+  m.scale.set(len, 0.16, 1);
+  m.userData.noHit = true;
   scene.add(m);
-  rings.push({ mesh: m, life: 0.38 });
+  chainRibbons.push({ mesh: m, life: 0.26, dur: 0.26 });
 }
 /* POP（湧き）演出（SAK-77・§3.1）：出現の瞬間だけ出す3点セットのうち、3D側の2つ。
    拡大バウンス：スケール係数 0.2→1.18（行き過ぎ）→1.0 に約0.38秒で収まる
@@ -2346,8 +2387,8 @@ function updateFloaters() {
     const age = (t - f.born) / 1000;
     if (age >= 1.4) { f.active = false; f.el.className = 'floater hidden'; if (aggFloater === f) aggFloater = null; return; }
     const k = age / 1.4;
-    const punch = age < 0.12 ? 1.35 - 0.35 * (age / 0.12) : 1.0; // 出現時スケールパンチ（§1）
-    const yy = f.y - 56 * k;
+    const punch = age < 0.12 ? 1.55 - 0.55 * (age / 0.12) : 1.0; // 出現時スケールパンチ（§1。2026-12-19 派手化で 1.35→1.55 に増強）
+    const yy = f.y - 72 * k;
     const xx = f.x + f.drift * Math.sin(k * Math.PI * 0.5);
     f.el.style.transform = 'translate(-50%,-50%) translate(' + (xx - f.x) + 'px,' + (yy - f.y) + 'px) scale(' + punch + ')';
     f.el.style.opacity = age > 1.1 ? String(1 - (age - 1.1) / 0.3) : '1';
@@ -2446,8 +2487,8 @@ function applyDamage(crab, dmg, source, depth, showDmg) {
   if (crab.hp > 0) {
     updateDull(crab);
     if (showDmg) {
-      spawnParticles(pos, 0xe6392b, 5, false);   // 甲羅の欠け粒子
-      spawnParticles(pos, 0xdcc08a, 3, false);   // 砂ぼこり（SAK-88 §5.1：削れている逐次フィードバック）
+      spawnParticles(pos, 0xe6392b, 9, false);   // 甲羅の欠け粒子（2026-12-19 派手化で増量）
+      spawnParticles(pos, 0xdcc08a, 5, false);   // 砂ぼこり（SAK-88 §5.1：削れている逐次フィードバック）
       sfxPop(0);
       addTrauma(0.18);
       // ダメージ数字：タップ位置の真上に、収穫数字とは別のレーン（少し左寄り）で出す（SAK-88 §5.1。プールは共有）
@@ -2539,11 +2580,19 @@ function harvestCrab(crab, source, depth) {
   }
   spawnRing(pos, wasGold || isFever());
 
-  // 演出：粒子は連鎖depthで減衰させる（§1。通常カニ depth 0=9／1=7／2=5／3以降=3）
-  const depthCount = [9, 7, 5, 3][Math.min(depth, 3)];
-  const tier = wasBoss ? 38 : wasGold ? (depth === 0 ? 24 : 12) : isCrit ? 14 : depthCount;
+  // 演出：粒子は連鎖depthで減衰させる（§1。通常カニ depth 0=18／1=14／2=10／3以降=6。
+  // 2026-12-19 派手化で全体を約2倍にし、種の色の欠けも混ぜる）
+  const depthCount = [18, 14, 10, 6][Math.min(depth, 3)];
+  const tier = wasBoss ? 70 : wasGold ? (depth === 0 ? 40 : 20) : isCrit ? 26 : depthCount;
   spawnParticles(pos, wasGold ? 0xf2a007 : 0xe6392b, tier, wasBoss || isCrit);
   spawnParticles(pos, 0xfff3d6, Math.floor(tier / 2), false);
+  if (crab.species && crab.species.tint !== 0xffffff) spawnParticles(pos, crab.species.tint, Math.floor(tier / 2), false);
+  if (wasBoss || wasGold || isCrit) spawnPopRing(pos, CRAB_DIMS.w * (crab.group.userData.baseScale || 1) * 1.5); // 大物・金・会心は砂の輪も追加で弾ける
+  // 連鎖カウンタを跳ねさせる（数字の側でも連鎖の伸びを見せる）
+  if (chain >= 2) {
+    const hc = document.getElementById('hud-chain');
+    if (hc) { hc.classList.remove('chain-pop'); void hc.offsetWidth; hc.classList.add('chain-pop'); }
+  }
   addTrauma(wasBoss ? 0.85 : wasGold ? 0.5 : 0.3);
   hitstopUntil = Math.max(hitstopUntil, nowSec() + (wasBoss ? 0.1 : isCrit ? 0.05 : 0.03));
   if (wasBoss) {
@@ -2572,6 +2621,10 @@ function harvestCrab(crab, source, depth) {
     if (run) run.srcCount.feverRuns++;
     sfxFever(); buzz([60, 40, 60, 40, 120]);
     showFeverBanner();
+    // 開会の弾け（2026-12-19 派手化）：場の中心で金の輪と粒が大きく弾ける
+    spawnRing(new THREE.Vector3(0, 0, -0.5), true);
+    spawnParticles(new THREE.Vector3(0, 0.8, -0.5), 0xf2c230, 36, true);
+    spawnParticles(new THREE.Vector3(0, 0.8, -0.5), 0xfff3d6, 18, false);
     // フィーバー開会の合図：表示中の通常カニ全匹が Snap を1回鳴らす（見た目改訂 §2）
     crabs.forEach((c) => { if (c.kind === 'normal') crabPlaySnap(c); });
   }
@@ -2583,6 +2636,7 @@ function harvestCrab(crab, source, depth) {
   const expDmg = explosionDamage();
   const neighbors = crabs.filter((c) => !c.sinking && c.group.position.distanceTo(pos) <= r + (c.boss ? 1 : 0));
   neighbors.forEach((n, i) => {
+    spawnChainRibbon(pos, n.group.position, wasGold || isFever()); // 伝播の帯は即時に引く（ダメージの着弾とほぼ同時に目に入る）
     setTimeout(() => applyDamage(n, expDmg, 'chain', depth + 1, false), 70 * (i + 1));
   });
 
@@ -3368,7 +3422,7 @@ function sandPuff(clientX, clientY) {
   if (t < 0) return;
   const p = ray.at(t, new THREE.Vector3());
   p.y = 0.05;
-  spawnParticles(p, 0xdcc08a, 5, false);
+  spawnParticles(p, 0xdcc08a, 8, false);
 }
 function onPointerDown(ev) {
   ensureAudio();
@@ -3683,7 +3737,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-15\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-16\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3762,11 +3816,25 @@ function loop(t) {
 
   for (let i = rings.length - 1; i >= 0; i--) {
     const r = rings[i];
+    if (r.delay > 0) { r.delay -= rawDt; if (r.delay > 0) continue; r.mesh.visible = true; }
     r.life -= rawDt;
     if (r.life <= 0) { scene.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.dispose(); rings.splice(i, 1); continue; }
-    const k = 1 - r.life / 0.38;
-    r.mesh.scale.setScalar(0.4 + k * chainRadius());
-    r.mesh.material.opacity = 0.85 * (1 - k);
+    const k = 1 - r.life / r.dur;
+    if (r.expand) {
+      r.mesh.scale.setScalar(0.4 + k * chainRadius());
+      r.mesh.material.opacity = 0.9 * (1 - k);
+    } else { // 閃光円盤：少しだけ膨らんで消える
+      r.mesh.scale.setScalar(0.7 + k * 0.9);
+      r.mesh.material.opacity = 0.4 * (1 - k);
+    }
+  }
+
+  // 連鎖の帯：張った瞬間が一番濃く、短時間で消える（ジオメトリは共有なので破棄しない）
+  for (let i = chainRibbons.length - 1; i >= 0; i--) {
+    const r = chainRibbons[i];
+    r.life -= rawDt;
+    if (r.life <= 0) { scene.remove(r.mesh); r.mesh.material.dispose(); chainRibbons.splice(i, 1); continue; }
+    r.mesh.material.opacity = 0.75 * (r.life / r.dur);
   }
 
   // POPの砂の輪（SAK-77）：足元で広がって消える。ジオメトリは共有なので破棄しない
@@ -3808,6 +3876,16 @@ function loop(t) {
     if (tickerTimer <= 0) { tickerTimer = 10; advanceTicker(); }
   }
   updateFloaters();
+  // フィーバー中の画面演出（2026-12-19 派手化）：金の縁光（CSS・body.fever-on）と、場に舞う金の粒
+  const fv = isFever();
+  if (fv !== feverGlowOn) { feverGlowOn = fv; document.body.classList.toggle('fever-on', fv); }
+  if (fv) {
+    feverSparkTimer -= rawDt;
+    if (feverSparkTimer <= 0) {
+      feverSparkTimer = 0.35;
+      spawnParticles(new THREE.Vector3((Math.random() * 2 - 1) * FIELD_HALF * 0.9, 0.7 + Math.random() * 0.8, (Math.random() * 2 - 1) * 3), 0xf2c230, LOW_POWER ? 2 : 3, false);
+    }
+  }
   updateBossBar();
   autoWorkerTick(realAutoDt);
 

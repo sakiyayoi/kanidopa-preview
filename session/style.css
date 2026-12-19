@@ -58,7 +58,13 @@ body {
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
 }
 #hud-chain.hidden { display: none; }
-#ui-chain { font-size: 20px; font-weight: 900; }
+#ui-chain { font-size: 24px; font-weight: 900; }
+/* 連鎖が伸びるたびにカウンタが跳ねる（2026-12-19 派手化。JS が chain-pop を付け直す） */
+#hud-chain.chain-pop { animation: chain-pop 0.28s ease-out; }
+@keyframes chain-pop {
+  0% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
 #ui-chain-next { font-size: 14px; font-weight: 700; margin-left: 8px; }
 #hud-chain.fever #ui-chain { color: #b8860b; } /* 金はフィーバー時だけ（既存原則） */
 
@@ -102,6 +108,15 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 10px rgba(255, 251, 238, 0.7);
 }
 #fever-banner.hidden { display: none; }
+/* フィーバー中は画面の縁が金に灯る（2026-12-19 派手化。金は金カニとフィーバーだけの原則どおり、点灯はフィーバー中のみ） */
+body.fever-on #stage-wrap {
+  box-shadow: inset 0 0 84px rgba(242, 194, 48, 0.5), inset 0 0 22px rgba(242, 194, 48, 0.45);
+  animation: fever-glow 1.1s ease-in-out infinite alternate;
+}
+@keyframes fever-glow {
+  from { box-shadow: inset 0 0 64px rgba(242, 194, 48, 0.38), inset 0 0 18px rgba(242, 194, 48, 0.35); }
+  to   { box-shadow: inset 0 0 96px rgba(242, 194, 48, 0.58), inset 0 0 26px rgba(242, 194, 48, 0.5); }
+}
 
 /* ---------- v3.2 専用画面：ボス撃破・転生の結果だけを止めて見せる ---------- */
 #event-screen {
@@ -153,33 +168,33 @@ body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
   will-change: transform, opacity;
 }
 .floater.hidden { display: none; }
-/* 収穫数字は 32px（SAK-88 §5.1：主要数字の下限。収穫の瞬間だけダメージ数字より大きく跳ねる） */
+/* 収穫数字は 38px（SAK-88 §5.1 の 32px を 2026-12-19 派手化で引き上げ。収穫の瞬間だけダメージ数字より大きく跳ねる） */
 .floater.kind-normal {
-  font-size: 32px; color: #ffffff;
+  font-size: 38px; color: #ffffff;
   text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
 }
 /* 会心の収穫は 32px・朱赤＋「会心」の文字併記（SAK-88 §5.1。金は金カニとフィーバーだけ） */
 .floater.kind-crit {
-  font-size: 32px; color: #e6392b;
+  font-size: 38px; color: #e6392b;
   text-shadow: 0 0 4px #fffbee, 2px 0 0 #7a1f16, -2px 0 0 #7a1f16, 0 2px 0 #7a1f16, 0 -2px 0 #7a1f16;
 }
 .floater.kind-agg {
-  font-size: 28px; color: #ffffff;
+  font-size: 33px; color: #ffffff;
   text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
 }
-.floater-chain { font-size: 19px; }
+.floater-chain { font-size: 22px; }
 .floater.kind-auto {
-  font-size: 17px; color: #1d3557;
+  font-size: 19px; color: #1d3557;
   text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 8px rgba(255, 251, 238, 0.75);
 }
 /* ダメージ数字（SAK-88 §5.1）：26px・太字に格上げ。因果の順序（削る→倒れる）どおり、
    ダメージが先に・大きく見える側にする。プールは収穫数字と共有 */
 .floater.kind-dmg {
-  font-size: 26px; color: #ffffff;
+  font-size: 30px; color: #ffffff;
   text-shadow: 0 0 2px #1d3557, 1px 0 0 #1d3557, -1px 0 0 #1d3557, 0 1px 0 #1d3557, 0 -1px 0 #1d3557;
 }
 .floater.kind-dmgcrit {
-  font-size: 26px; color: #e6392b;
+  font-size: 30px; color: #e6392b;
   text-shadow: 0 0 3px #fffbee, 1px 0 0 #7a1f16, -1px 0 0 #7a1f16, 0 1px 0 #7a1f16, 0 -1px 0 #7a1f16;
 }
 
