@@ -432,7 +432,8 @@ body.title-on #hud { display: none; }
 .tag-now { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 4px; }
 .tag-next { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 3px; color: #1d3557; font-variant-numeric: tabular-nums; }
 .tag-buy {
-  width: 100%; height: 44px; margin-top: 10px;
+  /* I-17：購入ボタンはボードの主操作。高さ 44→48px に広げる */
+  width: 100%; height: 48px; margin-top: 10px;
   font-family: inherit; font-size: 16px; font-weight: 900;
   color: #2b1c10; border: none; cursor: pointer;
   background: url("assets/parts/P04_buy.png") center / 100% 100% no-repeat;
@@ -548,10 +549,11 @@ body.title-on #hud { display: none; }
 #axis-summary {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
   background: #1d3557; color: #fffbee;
-  padding: 9px 10px 10px; margin-bottom: 10px;
+  /* I-17：帯の密度を下げる（余白と字を少し詰め、高さ約140px→約120px）。情報量は変えない */
+  padding: 7px 10px 8px; margin-bottom: 10px;
 }
 .axis-col { min-width: 0; }
-.axis-name { font-size: 14px; font-weight: 900; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
+.axis-name { font-size: 13px; font-weight: 900; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
 .axis-icon { width: 18px; height: 18px; object-fit: contain; vertical-align: -3px; }
 .axis-done {
   font-size: 12px; font-weight: 900; color: #1d3557; background: #fffbee;
@@ -560,8 +562,8 @@ body.title-on #hud { display: none; }
 /* I-12：主値は仕様の 20px（§4.6）。旧 nowrap では「タップ 1,234」等が列幅（390pxで約78px）を
    超えて隣の列へはみ出していた。空白で折り返して列の中に収める（数字の途中では割らない）。
    I-13：keep-all で語の途中（「自動」等）では割らず、収まらない時だけ break-word で割る */
-.axis-main { font-size: 20px; font-weight: 900; line-height: 1.25; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
-.axis-sub { font-size: 12.5px; font-weight: 700; line-height: 1.35; opacity: 0.92; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-main { font-size: 18px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-sub { font-size: 11.5px; font-weight: 700; line-height: 1.3; opacity: 0.92; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 /* 盤面（養殖場マップ）：一枚の帳面紙の上に見取り図。左下が水際、右が作業場の土 */
 #board-map {
   position: relative;
@@ -602,7 +604,11 @@ body.title-on #hud { display: none; }
   transform: translate(-50%, -50%);
   background: none; border: none; padding: 0; cursor: pointer;
   font-family: inherit;
+  touch-action: manipulation;
 }
+/* I-17：見た目（52px）は画の比率を保ったまま、タップ判定だけを径62pxに広げる。
+   隣接ノードとの中心距離は配置調整で最小62.5pxを確保し、判定同士がほぼ重ならないようにした */
+.bnode::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 .bnode img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .bnode-lv {
   position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%);
@@ -621,7 +627,8 @@ body.title-on #hud { display: none; }
      その下は画のクリーム地と同色（#f0e1c8）で全面を敷いて、本文は常時クリームの上に置く */
   background: #f0e1c8 url("assets/parts/P14_purchase_strip.png") top center / 100% auto no-repeat;
   color: #2b1c10;
-  padding: 13px 16px 14px;
+  /* I-17：パネルの密度を下げる（余白を少し詰める）。中身の構成は変えない */
+  padding: 11px 16px 12px;
 }
 /* I-14：見出し行の右端（軸ラベル）は、P14 右上の赤いリボン（画の横 81.8〜94.7%）に重なって
    「軸」が半分リボンに隠れた。見出し行だけ右余白を取り、ラベルをリボンより左で終わらせる
@@ -631,13 +638,13 @@ body.title-on #hud { display: none; }
 .panel-lv { font-size: 14px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
 .panel-axis { font-size: 13px; font-weight: 900; color: #1d3557; margin-left: auto; }
 .panel-axis .axis-icon { width: 16px; height: 16px; }
-.panel-desc { font-size: 14px; font-weight: 500; line-height: 1.5; margin-top: 3px; text-wrap: balance; }
-.panel-step { font-size: 14.5px; font-weight: 900; line-height: 1.5; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
-.panel-locked { font-size: 14.5px; font-weight: 900; line-height: 1.5; margin-top: 5px; color: #a02318; }
-.panel-changes { font-size: 15px; font-weight: 900; line-height: 1.55; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-desc { font-size: 13.5px; font-weight: 500; line-height: 1.45; margin-top: 3px; text-wrap: balance; }
+.panel-step { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-locked { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 5px; color: #a02318; }
+.panel-changes { font-size: 14px; font-weight: 900; line-height: 1.45; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 .panel-buy { margin-top: 9px; }
 .panel-place {
-  width: 100%; height: 44px; margin-top: 8px;
+  width: 100%; height: 48px; margin-top: 8px;
   font-family: inherit; font-size: 15px; font-weight: 900;
   color: #2b1c10; border: none; cursor: pointer;
   background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;

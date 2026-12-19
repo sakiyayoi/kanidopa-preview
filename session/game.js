@@ -48,7 +48,9 @@ function mulberry32(seed) {
    価格 base は YP建て解放価格で、円単価は nodeCost が ×100 して出す（§2.3）。
    単価表・総コスト 2,947,000円は §3.7 の確定値と一致する（ハーネスで照合）。
    axis は所属軸、pict は U7 ピクトのファイル名、pos は盤面（358×400）上の位置％、
-   zone は盤面ゾーン（§4.6：増殖＝水際・浜／火力＝作業場／効率＝屋台／収集＝図鑑棚） */
+   zone は盤面ゾーン（§4.6：増殖＝水際・浜／火力＝作業場／効率＝屋台／収集＝図鑑棚）
+   I-17：密集ペア（spring／lure／regular／gold／nest／power）の pos を数%ずらし、
+   最小中心距離 55.1→62.9px（丸札の縁の間隔 3.1→10.9px）を確保した。ゾーン名札との重なりも解消 */
 const AXES = [
   { id: 'growth',     name: '増殖', u6: 'U6_growth.png',     u10: 'U10_growth.png',     u11: 'U11_waterside.png', zoneName: '水際' },
   { id: 'power',      name: '火力', u6: 'U6_power.png',      u10: 'U10_power.png',      u11: 'U11_workyard.png',  zoneName: '作業場' },
@@ -61,22 +63,22 @@ AXES.forEach((a) => { AXIS_BY_ID[a.id] = a; });
 const AXIS_ICON_BY_NAME = { '増殖': 'U10_growth.png', '火力': 'U10_power.png', '効率': 'U10_efficiency.png', '収集': 'U10_collection.png' };
 const NODES = [
   // 増殖軸（5ノード）
-  { id: 'spring',  axis: 'growth', name: 'カニの湧き水',     base: 27, max: 10, unlock: { id: 'auto', lv: 1 },    pict: 'U7_spring.png',      pos: [13, 38], place: true,  desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。' },
+  { id: 'spring',  axis: 'growth', name: 'カニの湧き水',     base: 27, max: 10, unlock: { id: 'auto', lv: 1 },    pict: 'U7_spring.png',      pos: [11, 40], place: true,  desc: '浜の湧き水。カニの出てくる勢いが増す。水源はカニです。' },
   { id: 'prep',    axis: 'growth', name: '開店前の仕込み',   base: 32, max: 5,  unlock: { id: 'spring', lv: 1 },  pict: 'U7_prep.png',        pos: [24, 54], desc: '開店前に仕込む。開店直後の出足が良くなる。仕込みはカニです。' },
   { id: 'hours',   axis: 'growth', name: '営業時間の延長',   base: 45, max: 5,  unlock: { id: 'fever', lv: 1 },  pict: 'U7_hours.png',       pos: [28, 34], desc: '営業時間を延ばす。閉店時刻はカニの会議で決まります。' },
   { id: 'beckon',  axis: 'growth', name: '呼び込みの声',     base: 58, max: 1,  unlock: { id: 'boss', lv: 1 },    pict: 'U7_beckon.png',      pos: [15, 82], desc: '閉店間際にも声をかける。ラストオーダー中もカニが湧き続ける。声の主はカニです。' },
-  { id: 'lure',    axis: 'growth', name: '群れの呼び水',     base: 40, max: 3,  unlock: { id: 'spring', lv: 1 },  pict: 'U7_group_wave.png',  pos: [11, 62], desc: '群れを呼ぶ水。1群れの匹数が増える。呼び水もカニです。' },
+  { id: 'lure',    axis: 'growth', name: '群れの呼び水',     base: 40, max: 3,  unlock: { id: 'spring', lv: 1 },  pict: 'U7_group_wave.png',  pos: [9, 64], desc: '群れを呼ぶ水。1群れの匹数が増える。呼び水もカニです。' },
   // 火力軸（5ノード）
-  { id: 'power',   axis: 'power',  name: 'ハサミの握力',     base: 5,  max: 10, unlock: null,                     pict: 'U7_grip.png',        pos: [89, 30], desc: 'タップ1回のダメージが増える。カニは毎日握力トレーニングをしています。' },
+  { id: 'power',   axis: 'power',  name: 'ハサミの握力',     base: 5,  max: 10, unlock: null,                     pict: 'U7_grip.png',        pos: [91, 34], desc: 'タップ1回のダメージが増える。カニは毎日握力トレーニングをしています。' },
   { id: 'radius',  axis: 'power',  name: '爆発の巻き込み範囲', base: 14, max: 10, unlock: null,                   pict: 'U7_range.png',       pos: [74, 38], desc: '連鎖の半径が広がる。近所のカニも他人事ではありません。' },
   { id: 'crit',    axis: 'power',  name: '会心のハサミ',     base: 22, max: 10, unlock: { id: 'power', lv: 1 },  pict: 'U7_critical.png',    pos: [88, 54], desc: 'たまに会心の一撃。カニなりに狙っています。' },
   { id: 'auto',    axis: 'power',  name: '自動カニ砲',       base: 36, max: 10, unlock: { id: 'radius', lv: 1 }, pict: 'U7_auto.png',        pos: [72, 62], desc: 'カニが勝手に働く。ただし手動の35%の本気度です。' },
   { id: 'powder',  axis: 'power',  name: '連鎖火薬',         base: 48, max: 5,  unlock: { id: 'radius', lv: 1 }, pict: 'U7_powder.png',      pos: [87, 80], desc: '爆発のダメージが増える。火薬の管理はカニです。' },
   // 効率軸（4ノード）
   { id: 'fever',   axis: 'efficiency', name: '会議の進行係',   base: 18, max: 10, unlock: null,                    pict: 'U7_marshal.png',     pos: [50, 16], desc: 'フィーバー会議の倍率と時間が伸びる。進行はカニです。' },
-  { id: 'gold',    axis: 'efficiency', name: '金カニ目撃情報', base: 45, max: 10, unlock: { id: 'fever', lv: 1 }, pict: 'U7_sighting.png',    pos: [68, 20], desc: '金カニが出やすくなる。情報源はカニです。' },
-  { id: 'nest',    axis: 'efficiency', name: '金カニの巣',     base: 63, max: 5,  unlock: { id: 'gold', lv: 1 },  pict: 'U7_nest.png',        pos: [86, 16], place: true, desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。' },
-  { id: 'regular', axis: 'efficiency', name: '常連の注文',     base: 72, max: 5,  unlock: { rank: 5 },             pict: 'U7_regular.png',     pos: [31, 19], desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
+  { id: 'gold',    axis: 'efficiency', name: '金カニ目撃情報', base: 45, max: 10, unlock: { id: 'fever', lv: 1 }, pict: 'U7_sighting.png',    pos: [67, 22], desc: '金カニが出やすくなる。情報源はカニです。' },
+  { id: 'nest',    axis: 'efficiency', name: '金カニの巣',     base: 63, max: 5,  unlock: { id: 'gold', lv: 1 },  pict: 'U7_nest.png',        pos: [84, 17], place: true, desc: '金カニの巣。金カニが長く滞在する。巣の管理はカニです。' },
+  { id: 'regular', axis: 'efficiency', name: '常連の注文',     base: 72, max: 5,  unlock: { rank: 5 },             pict: 'U7_regular.png',     pos: [26, 15], desc: '常連の注文。注文達成のご褒美が増える。常連はカニです。' },
   // 収集軸（4ノード）
   { id: 'appraise', axis: 'collection', name: '目利きの目',   base: 38, max: 5,  unlock: null,                      pict: 'U7_appraise.png',    pos: [42, 56], desc: '大きなカニを見分ける目。大・特大が出やすくなる。目はカニです。' },
   { id: 'newsign',  axis: 'collection', name: '新種の気配',   base: 30, max: 3,  unlock: { id: 'appraise', lv: 1 }, pict: 'U7_newsign.png',    pos: [55, 70], desc: 'まだ見ぬカニの気配。未発見の種類が出やすくなる。気配もカニです。' },
@@ -2841,7 +2843,15 @@ function renderBoardMap() {
     btn.innerHTML = '<img class="bnode-base" src="assets/parts/' + AXIS_BY_ID[n.axis].u6 + '" alt="">' +
       '<img class="bnode-pict" src="assets/parts/' + n.pict + '" alt="">' + state +
       (lv > 0 ? '<span class="bnode-lv">Lv.' + lv + '</span>' : '');
-    btn.addEventListener('click', () => { boardSel = n.id; buyFlash = null; renderBoardMap(); renderNodePanel(); });
+    btn.addEventListener('click', () => {
+      boardSel = n.id; buyFlash = null; renderBoardMap(); renderNodePanel();
+      // I-17：ボードはシート内で縦に長く、購入ボタンが初期表示の外（下）にあった。
+      // ノードを選んだら詳細パネルが視界に入る位置までシート本文を寄せ、
+      // 「選ぶ→スクロールして探す→買う」の往復をなくす
+      const panel = document.getElementById('node-panel');
+      // smooth だとタップ操作と競合してアニメーションが打ち消されることがあるため、即時スクロールにする
+      if (panel) panel.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    });
     box.appendChild(btn);
   });
   requestAnimationFrame(drawBoardLines);
@@ -2867,11 +2877,14 @@ function drawBoardLines() {
   };
   let html = '';
   NODE_EDGES.forEach((e) => {
-    html += mk(center(e.from), center(e.to), e.type === 'path' ? 'U9_path.png' : 'U9_rope.png', e.type === 'path' ? 10 : 14, 0.85);
+    // I-17：線のごちゃつき対策。選択中ノードに接する線だけ濃く（0.85）、他は薄く（0.30）して
+    // 盤面の情報の優先順位を作る。線の本数と前提関係の見せ方（先が見える形）は変えない
+    const hot = e.from === boardSel || e.to === boardSel;
+    html += mk(center(e.from), center(e.to), e.type === 'path' ? 'U9_path.png' : 'U9_rope.png', e.type === 'path' ? 10 : 14, hot ? 0.85 : 0.30);
   });
   SYNERGIES.forEach((s) => {
     if (s.a === 'appraise' && s.b === 'newsign') return; // 前提線と重なるペアは、点灯時に結び目札だけ重ねる
-    html += mk(center(s.a), center(s.b), 'U9_synergy.png', 15, synergyActive(s) ? 1 : 0.3);
+    html += mk(center(s.a), center(s.b), 'U9_synergy.png', 15, synergyActive(s) ? 1 : 0.2);
   });
   layer.innerHTML = html;
   // 目利きの勘（appraise×newsign）が点灯したら、前提線の中央に結び目を重ねる
@@ -3737,7 +3750,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-16\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-17\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
