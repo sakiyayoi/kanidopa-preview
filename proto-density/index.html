@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>カニドパ！ ― カニが経済を回すゲーム</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=86">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <!-- 浜辺そのものが画面。地色の背景は持たない -->
+  <main id="stage-wrap">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- ラン中HUD（固定UIの1点目）：左上ドパ＋連鎖カウンタ＋状態サブ行。右上に注文票ピル、下端に実況帯、大物バーで固定UIは4点だけ（SAK-88 §5.1） -->
+    <div id="hud">
+      <div id="hud-dopa-row"><span id="ui-dopa">0</span><span id="hud-dopa-unit">ドパ</span></div>
+      <div id="hud-chain" class="hidden"><span id="ui-chain">0連鎖</span><span id="ui-chain-next"></span></div>
+      <div id="hud-sub" class="hidden"><span id="ui-buff"></span></div>
+    </div>
+    <!-- 注文票ピル（UI整理 §1.2）：残り時間と注文進捗はここだけに出す -->
+    <div id="order-pill" class="hidden"></div>
+
+    <div id="fever-banner" class="hidden"><div id="fever-title">フィーバー会議 開催中</div><div id="fever-sub"></div></div>
+    <div id="notice-board" class="hidden"></div>
+    <!-- v3.2：ボス体力バー（ボス出現中だけ頭上に投影表示する1要素） -->
+    <div id="boss-bar" class="hidden"><span id="boss-name">常務取締役カニ</span><span id="boss-hp-track"><span id="boss-hp-fill"></span></span><span id="boss-time"></span></div>
+    <!-- v3.2：専用画面（ボス撃破・転生の結果だけ） -->
+    <div id="event-screen" class="hidden"><div id="event-title"></div><div id="event-main"></div><div id="event-sub"></div></div>
+    <!-- v3.2：フローティング数字のプール置き場 -->
+    <div id="floaters"></div>
+    <div id="feed"><div id="ticker-line" class="feed-item"></div></div>
+    <!-- タイトル S0（デザイン画像 S0 が正）：開店前の浜辺にだけ出す。
+         ロゴは画面で一番大きい墨文字、旗は現在の規模段階（段階名＋次の規模まで）、
+         仕込み中／読み込み失敗はこの同じ位置の状態表示で出す（独立画面にしない） -->
+    <div id="title-block" class="hidden">
+      <div id="title-logo-text">カニドパ！</div>
+      <div id="title-flag"><span id="title-flag-name"></span><span id="title-flag-next"></span></div>
+      <div id="title-status" class="hidden"></div>
+    </div>
+    <div id="title-note" class="hidden"></div>
+    <!-- S0 の次の一手は「開店する」1つ（SAK-88 §2）。副は屋台ボードへの導線だけ -->
+    <div id="title-actions" class="hidden">
+      <button id="btn-title-start" type="button">開店する</button>
+      <button id="btn-title-board" type="button">屋台ボードへ</button>
+    </div>
+    <div id="rotate-hint">縦画面で遊ぶゲームです。端末を縦に戻してください。</div>
+
+    <!-- 屋台の暖簾：めくると強化・実績・設定のシートが出る -->
+    <button id="sheet-open" type="button">暖簾の向こう ― 精算・屋台ボード・事務所</button>
+  </main>
+
+  <!-- シート：木目の一枚板に、木札が紐で吊られた1列リスト。高さは内容に合わせて下から開く -->
+  <div id="sheet" class="hidden" role="dialog" aria-label="屋台の奥">
+    <!-- 暖簾の帯（SAK-72）：シートの入口の画材。精算ビュー（帳面紙が全面）では出さない -->
+    <div id="sheet-noren"></div>
+    <div id="sheet-head">
+      <div id="sheet-title">屋台の奥</div>
+      <button id="sheet-close" type="button">浜辺に戻る</button>
+    </div>
+    <!-- タブは4つ（SAK-82 §4.1・決定2）：屋台ボード／図鑑／実績／事務所。
+         精算はタブではなく、ラン終了直後に開く専用ビュー。図鑑タブの藍の印は未閲覧の発見がある時だけ -->
+    <nav id="sheet-tabs" aria-label="シート内切り替え">
+      <button class="sheet-tab active" data-tab="board" type="button">屋台ボード</button>
+      <button class="sheet-tab" data-tab="dex" type="button">図鑑<span id="dex-badge" class="hidden"></span></button>
+      <button class="sheet-tab" data-tab="ach" type="button">実績</button>
+      <button class="sheet-tab" data-tab="office" type="button">事務所</button>
+    </nav>
+    <div id="sheet-body">
+      <section class="tab-page" id="tab-settle">
+        <!-- セッション版：本日の精算（発生源別の内訳・変換・自己ベスト） -->
+        <div id="settlement"></div>
+      </section>
+      <section class="tab-page hidden" id="tab-board">
+        <!-- S4 ノードボード（SAK-82 §4.6・デザイン画像 S4）：軸サマリー帯→養殖場マップ盤面→詳細パネル。
+             数字の仕事は盤面ではなく、軸サマリー帯と詳細パネルが担う。盤面は1画面固定・スクロールなし -->
+        <div id="board-main">
+          <div id="axis-summary"></div>
+          <div id="board-map">
+            <div id="board-lines"></div>
+            <div id="board-zones"></div>
+            <div id="board-nodes"></div>
+          </div>
+          <div id="node-panel"></div>
+        </div>
+        <!-- S5 配置はボードの子画面（§4.7）：詳細パネルの「置き場所を変える」からだけ入る -->
+        <div id="place-view" class="hidden">
+          <button id="btn-place-back" type="button">盤面に戻る</button>
+          <div class="branch-title" id="place-title">配置</div>
+          <div id="placement"></div>
+        </div>
+      </section>
+      <section class="tab-page hidden" id="tab-dex">
+        <!-- S6 図鑑（SAK-82 §4.7・デザイン画像 S6）：図鑑ボーナス帯→種類ごとの行（スクロール） -->
+        <div id="dex-band"></div>
+        <div id="dex-list"></div>
+      </section>
+      <section class="tab-page hidden" id="tab-ach">
+        <div id="achievements"></div>
+      </section>
+      <section class="tab-page hidden" id="tab-office">
+        <!-- S8 事務所（SAK-82 §4.7）：記録の要約＋設定＋のれん分けの入口＋出典。
+             のれん分けの入口は、前提（受け取れる転生石1以上）に届いていない時は出さない -->
+        <div id="office-main">
+          <div id="office-summary"></div>
+          <div class="tag-row" id="prestige-row">
+            <button id="btn-prestige" class="tag-btn" type="button">のれん分け（転生）</button>
+            <div class="tag-note" id="prestige-note"></div>
+          </div>
+          <div class="tag-row tag-settings">
+            <button id="btn-mute" class="tag-btn small" type="button">音：オン</button>
+            <label class="vol-label">音量 <input type="range" id="vol" min="0" max="100" value="32"></label>
+            <button id="btn-shake" class="tag-btn small" type="button">揺れ：ふつう</button>
+            <button id="btn-full" class="tag-btn small" type="button">全画面</button>
+          </div>
+          <div class="tag-row">
+            <button id="btn-wipe" class="tag-btn small danger" type="button">記録を全部消す</button>
+            <div class="tag-note" id="save-state">保存：未保存</div>
+          </div>
+          <div class="tag-row">
+            <div class="menu-title">屋台のメニュー</div>
+            <div class="tag-note">カニ汁 300円 ／ 甲羅磨き 500円 ／ 会議場はこちら（参加費は横歩き1回分）／ 本日のおすすめ：何もしていないカニの観察（無料）</div>
+          </div>
+          <div class="tag-row credit-row">
+            <div class="tag-note">カニの3Dモデル："Crab" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0 ／ assets/SOURCE.md に出典と検証結果</div>
+          </div>
+        </div>
+        <!-- S9 のれん分け確認は事務所の子画面（二段確認。OSダイアログは使わない） -->
+        <div id="prestige-view" class="hidden">
+          <button id="btn-prestige-back" type="button">事務所に戻る</button>
+          <div id="prestige-body"></div>
+        </div>
+      </section>
+    </div>
+    <!-- 精算のボタンはシート下部に固定（UI整理 §2.4）。中身は renderSettlement が差し込む -->
+    <div id="settle-actions" class="hidden"></div>
+    <!-- 屋台ボードの下端固定バー（UI整理 §3.1）：お金と「開店する」はスクロールしても常時表示 -->
+    <div id="board-bar" class="hidden">
+      <span id="board-bar-yp"></span>
+      <button id="btn-start-run2" class="tag-btn" type="button">開店する</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>

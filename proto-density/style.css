@@ -1,0 +1,914 @@
+/* カニドパ！ v3 ― 設計正本：DESIGN_SPEC.md
+   画面は浜辺そのもの。地色の全面ベース、カード整列、オフセット影、クリーム地パネルは使わない。
+   UIの固有色は藍（#1D3557）の文字だけ。金はフィーバーと金カニの時だけ。
+   書体は2種まで：見出し＝Yuji Boku（画風Bの看板文字。フェーズ1設計 §4）、本文＝Zen Kaku Gothic New。
+   SAK-72：画材はリリー作の画風Bパーツ（assets/parts/）に差し替え。文字・数字は生テキストのまま重ねる。
+   文字は最小14px（注釈でも13pxを割らない）。 */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  color: #1d3557;
+  font-family: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  overflow: hidden;
+  overflow-x: hidden; /* I-13：横方向のはみ出しで画面全体がずれて見える事故を防ぐ */
+}
+#app { height: 100vh; height: 100dvh; }
+
+/* ---------- 舞台：画面いっぱいの浜辺 ---------- */
+#stage-wrap {
+  position: relative;
+  width: 100%; height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  background: #4b90b8; /* シーン描画までの間だけの空色（地色の全面ベースではない） */
+}
+#game-canvas { display: block; width: 100%; height: 100%; }
+
+/* ---------- ラン中HUD：左上ドパ＋連鎖カウンタ＋状態サブ行（SAK-88 §5.1） ---------- */
+#hud {
+  position: absolute; top: 0; left: 0; right: 0;
+  padding: calc(16px + env(safe-area-inset-top)) 16px 0;
+  pointer-events: none; z-index: 6;
+}
+#hud-dopa-row {
+  display: flex; align-items: baseline; gap: 6px;
+  color: #1d3557;
+  text-shadow: 0 2px 0 rgba(255, 251, 238, 0.85), 0 0 14px rgba(255, 251, 238, 0.65);
+}
+#ui-dopa {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 32px; font-weight: 800; line-height: 1.05;
+  font-variant-numeric: tabular-nums; word-break: break-all;
+}
+#hud-dopa-unit { font-size: 14px; font-weight: 900; }
+#hud-sub {
+  margin-top: 8px;
+  font-size: 14px; font-weight: 700; color: #1d3557;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
+}
+#hud-sub.hidden { display: none; }
+#ui-buff { font-weight: 900; color: #8a5d00; }
+#ui-buff:empty { display: none; }
+/* 連鎖カウンタ（SAK-88 §5.1）：ドパの直下に常設する主役の状態信号 */
+#hud-chain {
+  margin-top: 6px;
+  color: #1d3557;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.85), 0 0 10px rgba(255, 251, 238, 0.6);
+}
+#hud-chain.hidden { display: none; }
+#ui-chain { font-size: 24px; font-weight: 900; }
+/* 連鎖が伸びるたびにカウンタが跳ねる（2026-12-19 派手化。JS が chain-pop を付け直す） */
+#hud-chain.chain-pop { animation: chain-pop 0.28s ease-out; }
+@keyframes chain-pop {
+  0% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+#ui-chain-next { font-size: 14px; font-weight: 700; margin-left: 8px; }
+#hud-chain.fever #ui-chain { color: #b8860b; } /* 金はフィーバー時だけ（既存原則） */
+
+/* ---------- 注文票ピル（UI整理 §1.2）：立て看板と同じ画材の小さな注文票 ---------- */
+#order-pill {
+  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 16px;
+  height: 40px; max-width: 260px; z-index: 6;
+  display: flex; align-items: center; justify-content: center; padding: 0 12px 7px;
+  background: url("assets/parts/P07_order_ticket.png") center / 100% 100% no-repeat;
+  color: #1d3557;
+  font-size: 16px; font-weight: 900; white-space: nowrap; overflow: hidden;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+/* 残り匹数だけ 20px に格上げ（SAK-88 §5.1） */
+#order-pill .pill-num { font-size: 20px; }
+#order-pill.hidden { display: none; }
+
+/* ---------- シート・専用画面の表示中は裏側を止める（UI整理 §4.3） ---------- */
+body.sheet-on #hud, body.sheet-on #feed, body.sheet-on #sheet-open, body.sheet-on #title-block, body.sheet-on #title-note, body.sheet-on #title-actions { display: none; }
+body.sheet-on #stage-wrap, body.event-on #stage-wrap { pointer-events: none; }
+#event-screen { pointer-events: auto; }
+
+/* ---------- フィーバー：箱ではなく文字そのものが祭り ---------- */
+#fever-banner {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  pointer-events: none; z-index: 5;
+  transform: rotate(-1.5deg);
+  text-align: center; padding: 0 12px;
+  background: url("assets/parts/P10_festival_spark.png") center 34% / 168px no-repeat;
+}
+#fever-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 30px; font-weight: 800; letter-spacing: 4px;
+  color: #b8860b;
+  -webkit-text-stroke: 1.5px #fffbee;
+  text-shadow: 0 3px 0 rgba(255, 251, 238, 0.9);
+}
+#fever-sub {
+  font-size: 17px; font-weight: 700; color: #1d3557;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 10px rgba(255, 251, 238, 0.7);
+}
+#fever-banner.hidden { display: none; }
+/* フィーバー中は画面の縁が金に灯る（2026-12-19 派手化。金は金カニとフィーバーだけの原則どおり、点灯はフィーバー中のみ） */
+body.fever-on #stage-wrap {
+  box-shadow: inset 0 0 84px rgba(242, 194, 48, 0.5), inset 0 0 22px rgba(242, 194, 48, 0.45);
+  animation: fever-glow 1.1s ease-in-out infinite alternate;
+}
+@keyframes fever-glow {
+  from { box-shadow: inset 0 0 64px rgba(242, 194, 48, 0.38), inset 0 0 18px rgba(242, 194, 48, 0.35); }
+  to   { box-shadow: inset 0 0 96px rgba(242, 194, 48, 0.58), inset 0 0 26px rgba(242, 194, 48, 0.5); }
+}
+
+/* ---------- v3.2 専用画面：ボス撃破・転生の結果だけを止めて見せる ---------- */
+#event-screen {
+  position: absolute; left: 50%; top: 34%;
+  transform: translate(-50%, -50%) rotate(-0.6deg);
+  /* I-12：旧 aspect-ratio 固定では、副文が長い札（のれん分け結果）で本文が画の外へあふれた。
+     最小高だけ確保し、本文が長い時は札ごと縦に伸びる形にする（画は 100% 100% で追随する） */
+  width: min(358px, 94%); min-height: 250px; z-index: 8;
+  display: flex; flex-direction: column; justify-content: center;
+  background: url("assets/parts/P17_result_sheet.png") center / 100% 100% no-repeat;
+  color: #2b1c10;
+  padding: 42px 30px 50px; text-align: center;
+  cursor: pointer;
+}
+#event-screen.hidden { display: none; }
+#event-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 30px; font-weight: 800; letter-spacing: 2px; line-height: 1.3;
+}
+#event-main { font-size: 32px; font-weight: 900; margin-top: 8px; font-variant-numeric: tabular-nums; }
+#event-sub { font-size: 15px; font-weight: 700; line-height: 1.55; margin-top: 8px; overflow-wrap: break-word; }
+
+/* ---------- v3.2 ボス体力バー：頭上に投影する1要素 ---------- */
+#boss-bar {
+  position: absolute; z-index: 6; width: 190px;
+  transform: translate(-50%, -100%);
+  pointer-events: none; text-align: center;
+  font-size: 14px; font-weight: 900; color: #1d3557;
+  background: url("assets/parts/P10_boss_hp_plate.png") center / 100% 100% no-repeat;
+  padding: 7px 16px 9px;
+}
+#boss-bar.hidden { display: none; }
+#boss-hp-track {
+  display: block; height: 10px; margin: 3px 0;
+  background: rgba(29, 53, 87, 0.35);
+}
+#boss-hp-fill { display: block; height: 100%; width: 100%; background: #e6392b; }
+#boss-time { font-variant-numeric: tabular-nums; }
+
+/* ---------- v3.2 フローティング数字：プール制のDOM（増殖させない） ---------- */
+#floaters {
+  position: absolute; inset: 0;
+  pointer-events: none; z-index: 5; overflow: hidden;
+}
+.floater {
+  position: absolute; left: 0; top: 0;
+  font-weight: 900; white-space: nowrap; line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  will-change: transform, opacity;
+}
+.floater.hidden { display: none; }
+/* 収穫数字は 38px（SAK-88 §5.1 の 32px を 2026-12-19 派手化で引き上げ。収穫の瞬間だけダメージ数字より大きく跳ねる） */
+.floater.kind-normal {
+  font-size: 38px; color: #ffffff;
+  text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
+}
+/* 会心の収穫は 32px・朱赤＋「会心」の文字併記（SAK-88 §5.1。金は金カニとフィーバーだけ） */
+.floater.kind-crit {
+  font-size: 38px; color: #e6392b;
+  text-shadow: 0 0 4px #fffbee, 2px 0 0 #7a1f16, -2px 0 0 #7a1f16, 0 2px 0 #7a1f16, 0 -2px 0 #7a1f16;
+}
+.floater.kind-agg {
+  font-size: 33px; color: #ffffff;
+  text-shadow: 0 0 3px #1d3557, 0 0 3px #1d3557, 2px 0 0 #1d3557, -2px 0 0 #1d3557, 0 2px 0 #1d3557, 0 -2px 0 #1d3557;
+}
+.floater-chain { font-size: 22px; }
+.floater.kind-auto {
+  font-size: 19px; color: #1d3557;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 8px rgba(255, 251, 238, 0.75);
+}
+/* ダメージ数字（SAK-88 §5.1）：26px・太字に格上げ。因果の順序（削る→倒れる）どおり、
+   ダメージが先に・大きく見える側にする。プールは収穫数字と共有 */
+.floater.kind-dmg {
+  font-size: 30px; color: #ffffff;
+  text-shadow: 0 0 2px #1d3557, 1px 0 0 #1d3557, -1px 0 0 #1d3557, 0 1px 0 #1d3557, 0 -1px 0 #1d3557;
+}
+.floater.kind-dmgcrit {
+  font-size: 30px; color: #e6392b;
+  text-shadow: 0 0 3px #fffbee, 1px 0 0 #7a1f16, -1px 0 0 #7a1f16, 0 1px 0 #7a1f16, 0 -1px 0 #7a1f16;
+}
+
+/* ---------- お知らせ：上から下がる木の札（影は付けない） ---------- */
+#notice-board {
+  position: absolute; top: calc(96px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%) rotate(-0.6deg);
+  background: url("assets/parts/P09_announcement.png") center / 100% 100% no-repeat;
+  color: #2b1c10;
+  font-size: 15px; font-weight: 700; line-height: 1.5;
+  /* SAK-75-3：画の白地は横12%〜84%だけ。両端の赤い布に端の文字が隠れないよう、左右の余白を布の内側まで取る */
+  padding: 16px 54px; width: min(326px, 92%); min-height: 80px;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; pointer-events: none; z-index: 7;
+  text-wrap: balance;
+}
+#notice-board.hidden { display: none; }
+
+/* ---------- 実況ティッカー（UI整理 §1.4）：行の背後にだけ帯を敷き、文字は白。タップで送れる ---------- */
+#feed {
+  position: absolute; left: 16px; bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 4; pointer-events: auto; width: min(358px, calc(100% - 32px));
+  cursor: pointer;
+  background: url("assets/parts/P09_ticker.png") center / 100% 100% no-repeat;
+  min-height: 28px; padding: 3px 10px;
+  display: flex; align-items: center;
+}
+/* ラン中は画面下端いっぱいの実況帯にする（デザイン画像 S1 の配置。ラン中は暖簾ボタンが出ないので重ならない） */
+body.in-run #feed {
+  left: 0; right: 0; width: auto;
+  bottom: 0; min-height: 36px;
+  padding: 5px 16px calc(5px + env(safe-area-inset-bottom));
+}
+.feed-item {
+  font-size: 14px; font-weight: 700; color: #ffffff; line-height: 1.35;
+  /* I-13：行の長さを均し、末尾に1〜2字だけ残る折り返し（「た。」だけ次行）を避ける */
+  text-wrap: balance;
+}
+#ticker-line { transition: opacity 0.4s ease; }
+
+/* ---------- タイトル S0（デザイン画像 S0 が正）：開店前の浜辺にだけ出す ---------- */
+#title-block {
+  position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 0; right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 0 16px;
+  pointer-events: none; z-index: 5;
+}
+#title-block.hidden { display: none; }
+/* ロゴは画面で一番大きい文字。デザイン画像どおり、藍の墨文字で直接出す（木札ロゴの絵は使わない）。
+   I-12：字数は全角5字固定なので、幅から逆算した上限にする。旧 21vw（390pxで約82px）では
+   5字で約410px＋字間が画面幅（左右余白を引いて358px）を超え、両端が切れて見えた。
+   17.5vw なら 390px＝約68px×5字＋字間で約345px、360px＝63px×5字で約319px に収まる。
+   I-13：上限 104px のままだと 540px 幅で 5字＝520px が容器（508px）を超え、また切れる。
+   上限を 100px・字間 0 にし、全幅で1行に収まる寸法にした
+   （360px＝63px×5字で約315px／390px＝約68px×5字で約341px／540px＝94.5px×5字で約473px） */
+#title-logo-text {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: clamp(56px, 17.5vw, 100px); line-height: 1.05; letter-spacing: 0;
+  white-space: nowrap; max-width: 100%; text-align: center;
+  color: #1d3557;
+  text-shadow: 3px 4px 0 rgba(255, 251, 238, 0.65);
+}
+/* 規模段階の旗（§4.3）：段階名（20px）の右に「次の規模まで あと○匹」（14px）を1行で添える。
+   収まらない幅では旗の中で折り返す（旧・縦積み＋12.5px は仕様の寸法から外れていた） */
+#title-flag {
+  display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 10px;
+  max-width: 100%;
+  background: #1d3557; color: #fffbee;
+  border-left: 7px solid #54381e;
+  padding: 8px 22px 9px 16px;
+  box-shadow: 0 3px 0 rgba(43, 28, 16, 0.35);
+}
+#title-flag-name { font-size: 20px; font-weight: 900; letter-spacing: 3px; white-space: nowrap; }
+#title-flag-next { font-size: 14px; font-weight: 700; opacity: 0.92; font-variant-numeric: tabular-nums; }
+/* 仕込み中／読み込み失敗は S0 の同じ位置（旗の下）に出す状態表示 */
+#title-status {
+  font-size: 14px; font-weight: 700; color: #1d3557;
+  background: rgba(255, 251, 238, 0.88); padding: 6px 14px;
+}
+#title-status.hidden { display: none; }
+#title-note {
+  position: absolute; bottom: calc(172px + env(safe-area-inset-bottom)); left: 16px; right: 16px;
+  text-align: center; font-size: 16px; font-weight: 700; color: #1d3557;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9), 0 0 10px rgba(255, 251, 238, 0.7);
+  pointer-events: none; z-index: 5;
+}
+#title-note.hidden { display: none; }
+/* タイトル表示中はティッカー帯をボタンと案内文の上へ逃がす */
+body.title-on #feed { bottom: calc(208px + env(safe-area-inset-bottom)); }
+/* I-14：タイトル表示中はラン中HUD（ドパ＋連鎖）を出さない。タイトルでは常に 0 か前回の値で
+   意味を持たず、左上でロゴの近くに小さく残って「0」が貝殻のように見え読みにくかった。
+   ラン画面（body.title-on が外れた状態）のHUDの寸法・配置は従来どおり */
+body.title-on #hud { display: none; }
+/* S0 のボタン：主「開店する」を大きく下部に、副「屋台ボードへ」はその下に小さく（デザイン画像 S0） */
+#title-actions {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6;
+  width: min(92%, 430px);
+  display: flex; flex-direction: column; gap: 10px;
+}
+#title-actions.hidden { display: none; }
+#btn-title-start {
+  height: 78px; min-height: 78px;
+  font-family: inherit; font-size: 27px; font-weight: 900; letter-spacing: 3px;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_open_shop.png") center / 100% 100% no-repeat;
+}
+#btn-title-start:active { background-image: url("assets/parts/P04_open_shop_pressed.png"); }
+#btn-title-board {
+  height: 52px; min-height: 52px;
+  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 1px;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;
+}
+#btn-title-board:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
+
+/* ---------- 横向き案内 ---------- */
+#rotate-hint {
+  display: none;
+  position: absolute; top: 38%; left: 50%; transform: translateX(-50%);
+  width: 88%; z-index: 8;
+  background: #1d3557; color: #fffbee;
+  font-size: 15px; font-weight: 700; text-align: center;
+  padding: 12px 10px;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  #rotate-hint { display: block; }
+}
+
+/* ---------- 暖簾ボタン：下端に垂れる藍の布 ---------- */
+#sheet-open {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 0; z-index: 6;
+  /* I-13：文が長く、行末の文字が暖簾の画の赤い縁にかかって切れ気味だった。
+     幅を 96% に広げ、字間を詰め、左右の余白を 24px 確保する */
+  width: min(96%, 430px); min-height: 56px;
+  padding: 14px 24px calc(12px + env(safe-area-inset-bottom));
+  font-family: inherit; font-size: 16px; font-weight: 900; letter-spacing: 0;
+  color: #fffbee;
+  background: url("assets/parts/P05_tab_unselected.png") center / 100% 100% no-repeat;
+  border: none;
+  cursor: pointer;
+}
+#sheet-open:active { background-image: url("assets/parts/P05_tab_material.png"); }
+
+/* ---------- シート：木目の一枚板。高さは内容に合わせて下から開く（空の木目を広げない） ---------- */
+#sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  max-height: 92vh; max-height: 92dvh;
+  border-top: 6px solid #54381e;
+  display: flex; flex-direction: column;
+  color: #2b1c10;
+  background-color: #bd814e;
+  background-image: url("assets/parts/P02_board_wood.png");
+  background-size: 358px 624px;
+  background-repeat: repeat;
+  padding-top: env(safe-area-inset-top);
+}
+#sheet.hidden { display: none; }
+/* 精算ビューは全画面（UI整理 §2.1）。背後に3Dシーンを残さない */
+#sheet.view-settle { top: 0; height: 100vh; height: 100dvh; max-height: 100dvh;
+  background-image: url("assets/parts/P02_ledger_paper.png");
+  background-size: 100% 100%; background-repeat: no-repeat;
+}
+/* SAK-75-1：帳面紙の赤い紐は右端（横85.6%〜、上から32%まで）に垂れる。精算の本文は右余白を広げて「書ける範囲」の内側に収め、内訳の%列が紐に重ならず常に見えるようにする */
+#sheet.view-settle #sheet-body { padding-right: 17%; }
+#sheet-noren {
+  /* SAK-75-4：cover の切り取りで帯が途中で切れていた。画（780×400）の比率のまま置き、竿から波まで帯全体を見せる */
+  flex: none; width: min(100%, 430px); margin: 0 auto; aspect-ratio: 780 / 400;
+  background: url("assets/parts/P02_noren_closed.png") center / 100% 100% no-repeat;
+}
+#sheet.view-settle #sheet-noren { display: none; }
+/* S3 は帳面1枚で完結させる（デザイン画像 S3）：シートの見出しとタブは精算ビューでは出さない。
+   退出は下部固定の2ボタン（屋台ボードへ／次の営業日へ）が担う */
+#sheet.view-settle #sheet-head, #sheet.view-settle #sheet-tabs { display: none; }
+#sheet-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 4px;
+}
+#sheet-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 26px; font-weight: 800; letter-spacing: 3px; color: #2b1c10;
+  text-shadow: 0 2px 0 rgba(255, 246, 220, 0.4);
+}
+#sheet-close {
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  /* I-13：札絵の内側の枠に文字が接しないよう、左右の余白を広げる（「浜」が半分隠れて見えた） */
+  min-height: 48px; padding: 10px 26px;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;
+}
+#sheet-close:active { background-image: url("assets/parts/P04_back_to_receipt_pressed.png"); }
+#sheet-tabs { display: flex; gap: 10px; padding: 10px 16px 2px; }
+.sheet-tab {
+  /* I-13：等分（flex-basis 0）だと 360px 幅で1タブ約74px しかなく、「屋台ボード」（16px×5字＝80px）が
+     2行に折れて「ド」がタブ下にはみ出した。 basis を中身の幅にして、余りを均等に配る */
+  flex: 1 1 auto; height: 44px; min-height: 44px;
+  font-family: inherit; font-size: 16px; font-weight: 700;
+  color: #fffbee; border: none; cursor: pointer;
+  background: url("assets/parts/P05_tab_unselected.png") center / 100% 100% no-repeat;
+  padding: 0 4px; white-space: nowrap;
+}
+.sheet-tab.active { font-weight: 900; background-image: url("assets/parts/P05_tab_material.png"); }
+#sheet-body {
+  /* SAK-60：全画面ビュー（精算）で本文が短くても下部のボタンが下端に付くよう、残りの高さは本文側が伸びて吸収する。長い本文は overflow-y でスクロールと両立 */
+  /* I-13：横スクロールは禁止する。横にはみ出す要素があると容器ごと横にずれ、全画面で
+     左端の文字が切れて見える系統的な症状の元になる（実機指摘）。はみ出しは各要素側で直す */
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
+  padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
+}
+.tab-page.hidden { display: none; }
+
+/* 木札：紐で吊られた札。札ごとに箱の影や枠は付けず、板の上に直接並ぶ */
+.tag {
+  position: relative;
+  width: 100%; text-align: left;
+  font-family: inherit; color: #2b1c10;
+  background: url("assets/parts/P13_wood_tag.png") center / 100% 100% no-repeat;
+  border: none;
+  padding: 30px 16px 14px 20px; margin-bottom: 14px;
+  min-height: 64px;
+  display: block;
+}
+.tag.tag-max { background-image: url("assets/parts/P13_wood_tag_max_level.png"); }
+.tag.tag-blocked { background-image: url("assets/parts/P13_wood_tag_blocked.png"); }
+.tag.tag-unlock-next { background-image: url("assets/parts/P13_wood_tag_unlock_next.png"); }
+.tag.tag-summary { background-image: url("assets/parts/P13_wood_tag_summary.png"); }
+.tag:nth-child(odd) { transform: rotate(-0.4deg); }
+.tag:nth-child(even) { transform: rotate(0.35deg); }
+/* 木札の情報は3行＋購入ボタンで完結させる（UI整理 §3.3）。価格はボタンの中にだけ出す */
+.tag-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.tag-name { font-size: 20px; font-weight: 900; }
+.tag-lv2 { font-size: 14px; font-weight: 900; color: #1d3557; white-space: nowrap; }
+.tag-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 3px; }
+.tag-now { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 4px; }
+.tag-next { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 3px; color: #1d3557; font-variant-numeric: tabular-nums; }
+.tag-buy {
+  /* I-17：購入ボタンはボードの主操作。高さ 44→48px に広げる */
+  width: 100%; height: 48px; margin-top: 10px;
+  font-family: inherit; font-size: 16px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_buy.png") center / 100% 100% no-repeat;
+  font-variant-numeric: tabular-nums;
+}
+.tag-buy:active { background-image: url("assets/parts/P04_buy_pressed.png"); }
+/* SAK-75-5：木札の左上の紐ループ（横の約23%まで広がる）が名前・解禁条件などの文字に重ならないよう、テキストだけを右へ逃がす。購入ボタンの幅と位置は従来どおり */
+.tag-head, .tag-next, .tag-desc { padding-left: 21%; }
+/* SAK-76：結び目の実測（P13_wood_tag.png 668×264）：横 4.5〜21.0%（下端付近の輪郭込みで最大 約22.9%）、縦 1.1〜39.8%。
+   通常札（高さ約177px）では結び目下端が上から約70px＝「いま」行の文字帯（約63〜85px）に入り、右端が文字開始（21%＋20px）の約5px左まで来る。
+   「いま」行だけ、結び目の右端より十分右へ逃がす（390px幅で文字開始 約107px、結び目右端 約82px との間隔 約25px）。他の行と購入ボタンは従来どおり */
+.tag-now { padding-left: 27%; }
+.tag.locked > span { display: block; padding-left: 21%; }
+.tag.locked .tag-desc { padding-left: 0; }
+.tag-buy:disabled { cursor: default; background-image: url("assets/parts/P04_buy_disabled.png"); color: rgba(43, 28, 16, 0.62); }
+
+/* 購入の一拍は S4 詳細パネルの結果表示が担う（§4.6。旧購入ストリップは I-8 で廃止） */
+
+/* 実績：板に直接書く行。未承認は赤い判子で示す */
+.ach-row {
+  position: relative;
+  min-height: 64px;
+  /* I-13：判子（46px＋右10px＋回転ぶんの広がり）と本文の間に余白を取る。
+     旧 padding-right 52px では判子の回転した角が本文の右端にほぼ接し、重なって読めた */
+  /* I-14：P16 画材の左端の紺帯（画の横 3.1〜4.5%）は 100% 100% の引き伸ばしで縦帯になり、
+     行が縦に長いほど本文の左端に接して行頭の文字を隠す。帯の右端（行幅 398px でも約18px）より
+     内側に本文を置くため、左余白を 18px→27px に広げる（帯は余白の中の意匠として残る） */
+  padding: 12px 68px 12px 27px;
+  margin-bottom: 10px;
+  background: url("assets/parts/P16_ledger_row.png") center / 100% 100% no-repeat;
+}
+.ach-name {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 18px; font-weight: 800; color: #2b1c10;
+  text-shadow: 0 1px 0 rgba(255, 246, 220, 0.4);
+}
+.ach-empty { font-size: 15px; font-weight: 700; color: #2b1c10; line-height: 1.6; }
+.ach-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 2px; color: #2b1c10; text-wrap: balance; }
+.ach-hint-main { font-size: 16px; font-weight: 700; line-height: 1.55; color: #2b1c10; text-wrap: balance; }
+.ach-stamp {
+  position: absolute; right: 10px; top: 9px;
+  width: 46px; height: 46px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 900; color: #c22e22; line-height: 1.15; text-align: center;
+  transform: rotate(8deg);
+  background: url("assets/parts/P11_ink_stamp_frame.png") center / 100% 100% no-repeat;
+}
+
+/* 事務所：木札ボタンと注記 */
+.tag-row { margin-bottom: 16px; }
+.tag-btn {
+  position: relative; width: 100%;
+  font-family: inherit; font-size: 17px; font-weight: 900; color: #2b1c10;
+  border: none; cursor: pointer;
+  background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;
+  /* I-13：札絵には内側の枠と端の飾りがある。左右の余白を 30px 確保し、文字が枠・飾りに
+     かからないようにする（精算ボタンと「記録を全部消す」で文字の端が隠れて見えた） */
+  padding: 14px 30px; min-height: 56px; text-align: center;
+}
+.tag-btn:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
+.tag-btn:disabled { background-image: url("assets/parts/P04_secondary_disabled.png"); color: rgba(43, 28, 16, 0.62); cursor: default; }
+.tag-btn.small { font-size: 15px; min-height: 52px; width: auto; padding-left: 30px; padding-right: 30px; }
+.tag-btn.danger { color: #a02318; }
+/* I-14：「記録を全部消す」は幅の狭いボタン（約165〜190px）で、P04_secondary の左側の
+   傷跡の意匠（画の横 8〜25%、縦中央）が文字の開始位置に重なり、「記」の左端が欠けて見えた。
+   このボタンだけ左余白を広げ、意匠より内側から文字を始める（ボタン幅が約189px になっても
+   意匠の右端は約47px で、54px の余白の内側に収まる） */
+#btn-wipe { padding-left: 54px; }
+.tag-settings {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
+  /* I-14：P16 画材左端の紺帯（横 3.1〜4.5%）が縦帯化して「音：オン」等の左端に接する。
+     左余白を 14px→27px に広げ、帯より内側に中身を置く（.ach-row と同じ対処） */
+  padding: 10px 14px 10px 27px;
+}
+.tag-settings .tag-btn { background: none; }
+.tag-settings .tag-btn:active { background: rgba(43, 28, 16, 0.08); }
+.tag-note { font-size: 14px; font-weight: 700; line-height: 1.55; margin-top: 8px; color: #2b1c10; text-wrap: balance; }
+.vol-label {
+  font-size: 15px; font-weight: 700; color: #2b1c10;
+  display: flex; align-items: center; gap: 8px; min-height: 48px;
+}
+.vol-label input[type="range"] { height: 36px; width: 120px; }
+.credit-row .tag-note { font-size: 14px; font-weight: 500; }
+
+/* 屋台のメニュー：板に直接書く掲示 */
+.menu-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 20px; font-weight: 800; color: #2b1c10;
+  text-shadow: 0 1px 0 rgba(255, 246, 220, 0.4);
+  padding-top: 10px; border-top: 2px solid rgba(84, 56, 26, 0.5);
+}
+
+/* ---------- セッション版：暖簾ボタンはラン中だけ隠す ---------- */
+#sheet-open.hidden { display: none; }
+
+/* ---------- セッション版：精算シートと屋台ボード（SESSION_SPEC §5・§6／UI整理 §2・§3） ---------- */
+/* S4／S6 は全画面シート（§4.6・§4.7 の座標が画面全体を前提にするため）。
+   暖簾の帯は精算ビューと同様に出さない */
+#sheet.view-full { top: 0; height: 100vh; height: 100dvh; max-height: 100dvh; }
+#sheet.view-full #sheet-noren { display: none; }
+/* 図鑑タブの藍の印（§4.1）：未閲覧の発見がある時だけ、件数を出す */
+#dex-badge {
+  display: inline-block; min-width: 20px; height: 20px; line-height: 20px;
+  margin-left: 6px; padding: 0 5px; border-radius: 999px;
+  background: #fffbee; color: #1d3557;
+  font-size: 12.5px; font-weight: 900; text-align: center; vertical-align: 2px;
+}
+#dex-badge.hidden { display: none; }
+
+/* ---------- S4 ノードボード（§4.6・デザイン画像 S4） ---------- */
+/* 軸サマリー帯：藍の帯に4列。主値は20px太字、数字の仕事はここが担う */
+#axis-summary {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  background: #1d3557; color: #fffbee;
+  /* I-17：帯の密度を下げる（余白と字を少し詰め、高さ約140px→約120px）。情報量は変えない */
+  padding: 7px 10px 8px; margin-bottom: 10px;
+}
+.axis-col { min-width: 0; }
+.axis-name { font-size: 13px; font-weight: 900; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
+.axis-icon { width: 18px; height: 18px; object-fit: contain; vertical-align: -3px; }
+.axis-done {
+  font-size: 12px; font-weight: 900; color: #1d3557; background: #fffbee;
+  padding: 1px 5px; margin-left: 2px; white-space: nowrap;
+}
+/* I-12：主値は仕様の 20px（§4.6）。旧 nowrap では「タップ 1,234」等が列幅（390pxで約78px）を
+   超えて隣の列へはみ出していた。空白で折り返して列の中に収める（数字の途中では割らない）。
+   I-13：keep-all で語の途中（「自動」等）では割らず、収まらない時だけ break-word で割る */
+.axis-main { font-size: 18px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-sub { font-size: 11.5px; font-weight: 700; line-height: 1.3; opacity: 0.92; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+/* 盤面（養殖場マップ）：一枚の帳面紙の上に見取り図。左下が水際、右が作業場の土 */
+#board-map {
+  position: relative;
+  width: min(358px, 100%); aspect-ratio: 358 / 400;
+  margin: 0 auto 10px;
+  background: #f1e7cd;
+  border: 3px solid #1d3557;
+  overflow: hidden;
+}
+#board-map::before { /* 水際・浜（増殖ゾーンの地） */
+  content: ''; position: absolute; left: 0; bottom: 0; width: 58%; height: 30%;
+  background: #7fb3c8; border-top: 3px solid #fffbee;
+  border-radius: 0 60px 0 0; z-index: 0;
+}
+#board-map::after { /* 作業場（火力ゾーンの地） */
+  content: ''; position: absolute; right: 0; top: 22%; width: 30%; height: 78%;
+  background: rgba(189, 129, 78, 0.35); z-index: 0;
+}
+#board-lines, #board-zones, #board-nodes { position: absolute; inset: 0; }
+#board-lines { z-index: 1; }
+#board-zones { z-index: 2; pointer-events: none; }
+#board-nodes { z-index: 3; }
+.board-line {
+  position: absolute; transform-origin: 0 50%;
+  background-repeat: repeat-x; background-size: auto 100%;
+  pointer-events: none;
+}
+.synergy-knot { position: absolute; width: 48px; height: 16px; object-fit: cover; pointer-events: none; }
+.zone-tag { position: absolute; width: 80px; height: 32px; }
+.zone-tag img { width: 100%; height: 100%; display: block; }
+.zone-name {
+  position: absolute; left: 46%; top: 50%; transform: translateY(-50%);
+  font-size: 14px; font-weight: 900; color: #2b1c10; white-space: nowrap;
+}
+/* ノード丸札：U6（軸の地）→U7（ピクト）→U8（状態）の3層。径52px（44px下限を満たす） */
+.bnode {
+  position: absolute; width: 52px; height: 52px;
+  transform: translate(-50%, -50%);
+  background: none; border: none; padding: 0; cursor: pointer;
+  font-family: inherit;
+  touch-action: manipulation;
+}
+/* I-17：見た目（52px）は画の比率を保ったまま、タップ判定だけを径62pxに広げる。
+   隣接ノードとの中心距離は配置調整で最小62.5pxを確保し、判定同士がほぼ重ならないようにした */
+.bnode::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.bnode img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.bnode-lv {
+  position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%);
+  font-size: 13px; font-weight: 900; color: #1d3557; white-space: nowrap;
+  /* I-12：盤面下段のノードでは Lv 表示がゾーン名札に重なる。地を敷いて重なっても読めるようにする */
+  background: rgba(255, 251, 238, 0.88); padding: 0 4px;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9);
+}
+/* 詳細パネル：購入ストリップの画材に、名前・Lv・3段表示・購入ボタン */
+#node-panel {
+  width: min(358px, 100%); margin: 0 auto;
+  min-height: 148px;
+  /* I-14：P14 の画は「帯」であり、クリーム地は画の上の約半分（縦 5〜49%）だけ。
+     100% 100% でパネル全体に伸ばすと、②サマリー行や購入後の結果行が帯の下端より下に出て、
+     板地の上に直接表示されて読めなかった。帯は本来の比率のまま上部に置き（100% auto）、
+     その下は画のクリーム地と同色（#f0e1c8）で全面を敷いて、本文は常時クリームの上に置く */
+  background: #f0e1c8 url("assets/parts/P14_purchase_strip.png") top center / 100% auto no-repeat;
+  color: #2b1c10;
+  /* I-17：パネルの密度を下げる（余白を少し詰める）。中身の構成は変えない */
+  padding: 11px 16px 12px;
+}
+/* I-14：見出し行の右端（軸ラベル）は、P14 右上の赤いリボン（画の横 81.8〜94.7%）に重なって
+   「軸」が半分リボンに隠れた。見出し行だけ右余白を取り、ラベルをリボンより左で終わらせる
+   （パネル幅 328px でもラベル右端 約244px ＜ リボン左端 約268px） */
+.panel-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-right: 68px; }
+.panel-name { font-size: 20px; font-weight: 900; }
+.panel-lv { font-size: 14px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
+.panel-axis { font-size: 13px; font-weight: 900; color: #1d3557; margin-left: auto; }
+.panel-axis .axis-icon { width: 16px; height: 16px; }
+.panel-desc { font-size: 13.5px; font-weight: 500; line-height: 1.45; margin-top: 3px; text-wrap: balance; }
+.panel-step { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-locked { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 5px; color: #a02318; }
+.panel-changes { font-size: 14px; font-weight: 900; line-height: 1.45; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-buy { margin-top: 9px; }
+.panel-place {
+  width: 100%; height: 48px; margin-top: 8px;
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_secondary.png") center / 100% 100% no-repeat;
+}
+.panel-place:active { background-image: url("assets/parts/P04_secondary_pressed.png"); }
+#btn-place-back {
+  min-height: 48px; padding: 10px 26px; margin-bottom: 12px;
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;
+}
+#btn-place-back:active { background-image: url("assets/parts/P04_back_to_receipt_pressed.png"); }
+#place-view.hidden, #board-main.hidden { display: none; }
+
+/* ---------- S6 図鑑（§4.7・デザイン画像 S6） ---------- */
+/* 図鑑ボーナス帯：U5 の無地旗に白文字の生テキストを重ねる */
+#dex-band {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px;
+  /* I-13：U5 旗の画の左端には竿が描かれている。本文の左余白を広げ、行頭の文字が竿に重ならないようにする */
+  /* I-14：旗の左端は燕尾の切り込み（〜約2%）と白い菱形（横 4.7〜6.7%）があり、左余白 30px では
+     「発」の左端が菱形の右端（帯幅 352px で約24px）に近すぎて欠けて見えた。左右とも余白を広げ、
+     文字を切り込み・菱形の内側に収める（右の菱形は横 93.3〜95.3% で、右余白 34px なら文字の
+     右端は帯幅−34px で菱形より内側に収まる） */
+  min-height: 46px; padding: 8px 34px 8px 44px;
+  background: url("assets/parts/U5_scale_flag.png") center / 100% 100% no-repeat;
+  color: #fffbee; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+#dex-band b { font-size: 16px; font-weight: 900; }
+.dex-band-sep { opacity: 0.7; }
+/* 種類の一覧：U4 の見開き台紙の上に帳面の行として並べる */
+#dex-list {
+  /* I-14：U4 台紙の左端には紺の枠線が縦に走る。本文（未発見シルエットの左端）が枠線に
+     近すぎたため、左余白を 14px→22px に広げて枠の内側に余裕を作る */
+  margin-top: 10px; padding: 10px 14px 16px 22px;
+  background: url("assets/parts/U4_dex_spread.png") center / 100% 100% no-repeat;
+}
+.dex-row {
+  display: flex; gap: 12px; align-items: flex-start;
+  min-height: 92px; padding: 10px 4px;
+  border-bottom: 1.5px solid rgba(29, 53, 87, 0.35);
+  color: #2b1c10;
+}
+.dex-row:last-child { border-bottom: none; }
+/* 精算で承認した発見をまだ見ていない行は、一度だけ明るくする（§4.7） */
+.dex-row.fresh { background: rgba(29, 53, 87, 0.10); box-shadow: inset 4px 0 0 #1d3557; }
+.dex-portrait { position: relative; flex: none; width: 72px; height: 72px; }
+.dex-portrait > img:first-child { width: 72px; height: 72px; object-fit: contain; display: block; }
+.dex-silhouette { filter: brightness(0); opacity: 0.82; }
+.dex-unknown { position: absolute; right: -5px; bottom: -5px; width: 26px; height: 26px; }
+.dex-main { flex: 1; min-width: 0; }
+/* I-12：種類名＋「硬さ＝値段」注記を flex で並べ、幅が足りない時は注記が次の行へ回るようにする。
+   旧 nowrap では 360px 幅で注記が本文幅（約208px）を超えて横にはみ出していた */
+.dex-name { font-size: 20px; font-weight: 900; line-height: 1.3; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.dex-name.unknown { color: rgba(43, 28, 16, 0.75); }
+.dex-base { font-size: 13px; font-weight: 700; color: #1d3557; }
+.dex-special { font-size: 13px; font-weight: 900; color: #8a5d00; }
+.dex-stamps { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; }
+.dex-stamp { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 700; color: rgba(43, 28, 16, 0.65); }
+.dex-stamp.found { color: #2b1c10; font-weight: 900; }
+.dex-dot {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid #1d3557; display: inline-block;
+}
+.dex-stamp.found .dex-dot { background: #1d3557; }
+.dex-stamp-img { width: 22px; height: 22px; }
+.dex-nums { font-size: 14px; font-weight: 700; line-height: 1.5; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: break-word; word-break: keep-all; }
+/* ボードの下端固定バー（UI整理 §3.1）：左に所持YP、右に「開店する」。合計72px以内 */
+#board-bar {
+  /* I-12：360px幅では「お金 ○円」（20px）＋開店ボタン182px＋余白が1行に収まらないため、
+     収まらない時だけボタンが下の行へ回るようにする（390pxでは従来どおり1行） */
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  padding: 6px 16px calc(6px + env(safe-area-inset-bottom));
+  border-top: 3px solid rgba(84, 56, 26, 0.6);
+}
+#board-bar.hidden { display: none; }
+#board-bar-yp { font-size: 20px; font-weight: 900; color: #2b1c10; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#board-bar .tag-btn {
+  flex: none; width: 182px; height: 56px; min-height: 56px; padding: 0 14px;
+  /* I-13：「開店する」の字を大きめにし、小さい表示でも読み違えないようにする */
+  font-size: 19px;
+  background-image: url("assets/parts/P04_open_shop.png");
+}
+#board-bar .tag-btn:active { background-image: url("assets/parts/P04_open_shop_pressed.png"); }
+/* 精算の下部固定ボタン（UI整理 §2.4）：縦並び、下が主ボタン「屋台ボードへ」 */
+#settle-actions {
+  display: flex; flex-direction: column; gap: 12px;
+  /* SAK-75-2：一番下のボタンの下端がシート下端で切れないよう、下の安全余白を広げる（SAK-60 の最下部固定はそのまま） */
+  padding: 12px 16px calc(28px + env(safe-area-inset-bottom));
+  border-top: 3px solid rgba(84, 56, 26, 0.6);
+}
+#settle-actions.hidden { display: none; }
+#settle-actions .tag-btn { height: 56px; min-height: 56px; white-space: nowrap; }
+#settle-actions #btn-next-run { background-image: url("assets/parts/P04_next_day.png"); }
+#settle-actions #btn-next-run:active { background-image: url("assets/parts/P04_next_day_pressed.png"); }
+#settle-actions #btn-to-board { background-image: url("assets/parts/P04_primary.png"); }
+#settle-actions #btn-to-board:active { background-image: url("assets/parts/P04_primary_pressed.png"); }
+#settlement .tag-btn { background-image: url("assets/parts/P04_primary.png"); }
+#settlement .tag-btn:active { background-image: url("assets/parts/P04_primary_pressed.png"); }
+.branch-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  display: inline-block; min-width: 150px; text-align: center;
+  font-size: 19px; font-weight: 800; color: #2b1c10;
+  margin: 16px 0 10px; padding: 7px 20px 9px;
+  background: url("assets/parts/P13_branch_sign.png") center / 100% 100% no-repeat;
+}
+/* S3 精算（SAK-82 §4.5・デザイン画像 S3）：帳面の題→注文結果→総評→内訳→補助行→合計・換算の順 */
+.settle-head {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 28px; font-weight: 800; letter-spacing: 3px; color: #2b1c10;
+}
+.settle-day { font-size: 14px; font-weight: 700; color: #2b1c10; margin: 2px 0 12px; font-variant-numeric: tabular-nums; }
+.settle-order { font-size: 17px; font-weight: 900; color: #2b1c10; line-height: 1.5; overflow-wrap: break-word; }
+.settle-stamp {
+  display: inline-block; font-size: 13px; font-weight: 900; color: #1d3557;
+  padding: 7px 9px; transform: rotate(-4deg);
+  background: url("assets/parts/P11_ink_stamp_frame.png") center / 100% 100% no-repeat;
+}
+.settle-stamp-img { width: 24px; height: 24px; vertical-align: -6px; margin-right: 4px; }
+.settle-note { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 6px; text-wrap: balance; }
+.settle-verdict { font-size: 16px; font-weight: 900; color: #2b1c10; line-height: 1.55; margin: 14px 0 10px; }
+/* I-12：精算ビューは右余白17%ぶん本文が狭い（360pxで約267px）。回数欄が潰れて
+   1字ずつ縦に折れるのを防ぐため、回数欄に最低幅を持たせ、足りない時は行ごと折り返す */
+.settle-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; color: #2b1c10; margin-top: 10px; }
+/* 主役の行（最大の発生源）だけ光らせる（SAK-89：自分の行ハイライト） */
+.settle-row.top { background: rgba(29, 53, 87, 0.10); box-shadow: inset 4px 0 0 #1d3557; padding: 4px 6px 4px 10px; margin-left: -10px; }
+.settle-name { font-size: 16px; font-weight: 900; min-width: 74px; }
+/* 軸タグ（§3.4）：藍の小札に軸名＋U10 軸アイコン（I-8 で差し込み済み） */
+.settle-axis {
+  flex: none; font-size: 12px; font-weight: 900; color: #fffbee;
+  background: #1d3557; padding: 2px 7px; transform: translateY(-2px);
+}
+.settle-axis-icon { width: 14px; height: 14px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
+.settle-count { font-size: 13px; font-weight: 700; flex: 1 1 110px; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
+.settle-dopa { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; flex: none; }
+.settle-pct { font-size: 13px; font-weight: 900; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+.settle-bar { height: 6px; background: url("assets/parts/P12_ratio_track.png") center / 100% 100% no-repeat; margin-top: 3px; }
+.settle-bar span { display: block; height: 100%; background: #1d3557; }
+.settle-bar.top span { background: #d43d24; }
+/* 補助行（§4.5）：内訳の下に小さく、その日の裏付けの数字を並べる */
+.settle-aux { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.6; margin-top: 14px; font-variant-numeric: tabular-nums; }
+.settle-total {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 36px; font-weight: 800; color: #2b1c10; font-variant-numeric: tabular-nums;
+  margin-top: 18px; padding-top: 12px;
+  background: url("assets/parts/P12_total_rule.png") top left / auto 4px repeat-x;
+}
+.settle-arrow { font-size: 18px; font-weight: 900; color: #2b1c10; margin: 4px 0; }
+.settle-yp { font-size: 32px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
+/* 発見の承認の藍の印（§4.5） */
+.settle-dex-mark {
+  display: inline-block; font-size: 12px; font-weight: 900; color: #fffbee;
+  background: #1d3557; padding: 2px 7px; margin-right: 6px; transform: rotate(-3deg);
+}
+.settle-best { font-size: 15px; font-weight: 900; color: #2b1c10; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.settle-ach-title { font-size: 16px; font-weight: 900; color: #2b1c10; margin-top: 16px; }
+.settle-ach { font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 4px; }
+.settle-empty { font-size: 15px; font-weight: 700; color: #2b1c10; line-height: 1.6; margin-bottom: 14px; }
+.place-row { margin-bottom: 14px; }
+.place-name { font-size: 16px; font-weight: 900; color: #2b1c10; }
+.place-btns { display: flex; gap: 8px; margin-top: 8px; }
+.place-btn {
+  flex: 1; min-height: 56px;
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_location.png") center / 100% 100% no-repeat;
+}
+.place-btn:active { background-image: url("assets/parts/P04_location_pressed.png"); }
+.place-btn.active { background-image: url("assets/parts/P04_location_pressed.png"); color: #1d3557; }
+.place-map { position: relative; margin-top: 8px; }
+.place-map-img { display: block; width: 100%; }
+.place-marker {
+  position: absolute; top: 30%; width: 28px;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 2px 2px rgba(43, 28, 16, 0.35));
+}
+.place-note { font-size: 13px; font-weight: 700; color: #2b1c10; line-height: 1.5; margin-top: 6px; text-wrap: balance; }
+
+/* ---------- S5 配置の本式化（I-11・§4.7）：候補→効果比較→確定の3段 ---------- */
+/* 対象（湧き水／巣）の切り替え */
+.place-sel { display: flex; gap: 8px; margin-bottom: 4px; }
+.place-sel-btn {
+  flex: 1; min-height: 56px; padding: 8px 6px;
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_location.png") center / 100% 100% no-repeat;
+}
+.place-sel-btn.active { background-image: url("assets/parts/P04_location_pressed.png"); color: #1d3557; }
+.place-sel-btn:disabled { opacity: 0.55; cursor: default; }
+.place-sel-note { display: block; font-size: 12px; font-weight: 700; margin-top: 2px; }
+/* 見取り図のピン：「いま」は素のマーカー、「候補」は藍の札つきで区別する */
+.place-pin { position: absolute; top: 24%; transform: translateX(-50%); text-align: center; pointer-events: none; }
+.place-pin .place-marker { position: static; transform: none; display: block; margin: 0 auto; }
+.place-pin-label {
+  display: inline-block; margin-top: 1px; padding: 1px 7px;
+  font-size: 12px; font-weight: 900; color: #2b1c10;
+  background: rgba(255, 251, 238, 0.92); border: 1.5px solid rgba(43, 28, 16, 0.55);
+}
+.place-pin.cand .place-marker { opacity: 0.85; }
+.place-pin.cand .place-pin-label { background: #1d3557; color: #fffbee; border-color: #1d3557; }
+/* 地点ボタン：現在地と候補を文字でも示す */
+.place-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.place-btn-tag { font-size: 12px; font-weight: 900; color: #1d3557; }
+.place-btn.cand { outline: 3px solid #1d3557; outline-offset: -3px; }
+/* 効果比較：前→後の数字だけを並べる */
+.place-cmp {
+  /* I-14：左余白 14px→27px（P16 画材左端の紺帯より内側に本文を置く。.ach-row と同じ対処） */
+  margin-top: 12px; padding: 10px 14px 10px 27px;
+  background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
+}
+.place-cmp-title { font-size: 15px; font-weight: 900; color: #2b1c10; margin-bottom: 4px; }
+.place-cmp-row {
+  /* I-12：「連鎖半径（置いた側のカニ）」＋前→後の数字が 360px では1行に収まらないため、
+     足りない時は数字が次の行へ回るようにする（ラベルが潰れないよう min-width:0 も併記） */
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px;
+  font-size: 14px; font-weight: 700; color: #2b1c10; line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.place-cmp-row > span { min-width: 0; }
+.place-cmp-row b { font-weight: 900; white-space: nowrap; }
+.place-confirm { margin-top: 12px; }
+
+/* ---------- S8 事務所／S9 のれん分け確認（I-11・§4.7） ---------- */
+#office-main.hidden, #prestige-view.hidden, #prestige-row.hidden { display: none; }
+#office-summary {
+  /* I-14：左余白 16px→27px。P16 画材左端の紺帯（横 3.1〜4.5%）が、この縦長の要約カードでは
+     高さ方向に引き伸ばされて長い縦帯になり、「店の記録」「累計収穫数」「規模段階」の左端に
+     接していた。帯の右端（カード幅 398px でも約18px）より内側に本文を置く */
+  margin-bottom: 16px; padding: 12px 16px 14px 27px;
+  background: url("assets/parts/P16_ledger_row.png") center / 100% 100% no-repeat;
+}
+.office-sum-title {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 20px; font-weight: 800; color: #2b1c10; margin-bottom: 6px;
+}
+.office-sum-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 16px; }
+.office-sum-grid > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
+/* I-12：2列の各列は 390pxで約155px／360pxで約140px しかなく、「累計収穫数＋1,234,567匹」や
+   「規模段階＋大きな養殖場」が収まらず横にはみ出していた。スマホ幅では1列に落とす */
+@media (max-width: 400px) {
+  .office-sum-grid { grid-template-columns: 1fr; }
+}
+.office-sum-grid span { font-size: 14px; font-weight: 700; color: #2b1c10; }
+.office-sum-grid b { font-size: 17px; font-weight: 900; color: #2b1c10; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#btn-prestige-back {
+  min-height: 48px; padding: 10px 26px; margin-bottom: 12px;
+  font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #2b1c10; border: none; cursor: pointer;
+  background: url("assets/parts/P04_back_to_receipt.png") center / 100% 100% no-repeat;
+}
+#btn-prestige-back:active { background-image: url("assets/parts/P04_back_to_receipt_pressed.png"); }
+.prestige-head {
+  font-family: "Yuji Boku", "Hiragino Maru Gothic ProN", sans-serif;
+  font-size: 28px; font-weight: 800; color: #2b1c10; margin-bottom: 10px;
+}
+.prestige-block {
+  /* I-14：左余白 14px→27px（P16 画材左端の紺帯より内側に本文を置く。.ach-row と同じ対処） */
+  margin-bottom: 12px; padding: 10px 14px 10px 27px;
+  font-size: 15px; font-weight: 700; color: #2b1c10; line-height: 1.65;
+  background: url("assets/parts/P16_setting_row.png") center / 100% 100% no-repeat;
+  font-variant-numeric: tabular-nums;
+}
+.prestige-block-title { font-size: 16px; font-weight: 900; margin-bottom: 2px; }
+.prestige-gain { font-size: 32px; font-weight: 900; color: #1d3557; margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
+.prestige-mult { font-size: 16px; font-weight: 900; color: #2b1c10; line-height: 1.6; font-variant-numeric: tabular-nums; }
+#prestige-body .tag-btn { margin-top: 10px; }
+#prestige-body .prestige-do { background-image: url("assets/parts/P04_primary.png"); }
+#prestige-body .prestige-do:active { background-image: url("assets/parts/P04_primary_pressed.png"); }
