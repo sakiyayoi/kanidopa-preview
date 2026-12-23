@@ -8,7 +8,13 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
    差分は密度まわりだけ：同居上限 11→18（低負荷 8→13）／キープの比例引き上げ／
    湧き地点の3帯分散（SAK-113 §2ドラフト）／5匹以上の群れの2波出現（SAK-113 §3ドラフト）。
    補充間隔・群れサイズ・価格・換算式などの経済数値は一切変更していない。
-   詳細と根拠は proto-density/README.md と research/SAK-114-proto-density.md。 */
+   R3（2026-12-23）：本人の指摘「文字潰れてるしデザインと手触りが微妙」を受け、
+   リブートのデザイン作業（SAK-109 §3.10／SAK-110／SAK-111）を遊べる試作へ初めて適用した。
+   光源の左上固定・甲羅のツヤ（roughness＋環境マップ）・濡れ砂の帯・砂海の質感・
+   大物級の光だまり（以上は SAK-111 で再現可能側の要素だけ）と、手触り（ヒットの潰れ・
+   フラッシュ減衰・着弾リング）と、文字の下限引き上げ（style.css）。経済・数値は無変更。
+   詳細は research/SAK-117-design-application-20261223.md。
+   密度まわりの詳細と根拠は proto-density/README.md と research/SAK-114-proto-density.md。 */
 /* カニドパ！ 独立版 v3
    設計正本：DESIGN_SPEC.md。カニは本物の3Dモデル（assets/crab.glb、
    vinish.dev「Crab」CC BY 4.0、Idle／Walk／Snap のアニメーション付き）を使う。
@@ -692,9 +698,26 @@ function sandTexture() {
   const rand = mulberry32(4242);
   const tex = canvasTex(512, 512, (g) => {
     g.fillStyle = '#eeb774'; g.fillRect(0, 0, 512, 512); // 砂色はパーツ側パレット（P01）に合わせる（SAK-72）
+    /* 2026-12-23 デザイン適用（SAK-110 Q5：面のスペックル／大きなムラ）：粒だけでは
+       「均一な面」に見えるため、低コントラストの大きな濃淡のムラを先に敷く。
+       コントラストを上げないのが要点（模様ではなく質感として置く） */
+    for (let i = 0; i < 16; i++) {
+      const x = rand() * 512, y = rand() * 512, r = 40 + rand() * 90;
+      const gr = g.createRadialGradient(x, y, 2, x, y, r);
+      const dark = rand() < 0.5;
+      gr.addColorStop(0, dark ? 'rgba(168,124,66,0.10)' : 'rgba(255,240,205,0.10)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
     for (let i = 0; i < 9000; i++) {
       g.fillStyle = rand() < 0.5 ? 'rgba(160,128,78,0.4)' : 'rgba(255,244,214,0.5)';
       g.fillRect(rand() * 512, rand() * 512, 1.6, 1.6);
+    }
+    // 陽に光る砂粒（ごく少量・小さい点だけ。面のきらめき）
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = 'rgba(255,255,240,' + (0.35 + rand() * 0.4) + ')';
+      g.fillRect(rand() * 512, rand() * 512, 1.1, 1.1);
     }
     // 小石
     for (let i = 0; i < 26; i++) {
@@ -745,6 +768,14 @@ function seaTexture() {
     for (let i = 0; i < 1500; i++) {
       g.fillStyle = 'rgba(255,255,255,0.10)';
       g.fillRect(rand() * 256, rand() * 256, 1.5, 1.5);
+    }
+    /* 2026-12-23 デザイン適用（SAK-111 要素4）：水面のきらめき。短い明るい線を
+       散らして、法線マップの凹凸と合わせて「光る面」にする（点描ではなく線で置く） */
+    for (let i = 0; i < 130; i++) {
+      g.strokeStyle = 'rgba(235,250,255,' + (0.18 + rand() * 0.3) + ')';
+      g.lineWidth = 1 + rand() * 1.2;
+      const x = rand() * 256, y = rand() * 256, len = 4 + rand() * 12;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + len, y + (rand() - 0.5) * 2); g.stroke();
     }
   });
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 1);
@@ -876,10 +907,54 @@ function cloudTexture() {
 }
 function blobShadowTexture() {
   return canvasTex(128, 128, (g) => {
+    /* 2026-12-23 デザイン適用：影の縁をさらに柔らかくする（SAK-111 要素16「足元のやわらかい影」）。
+       中心の濃さは少し落とし、外周への抜けをなだらかにした */
     const gr = g.createRadialGradient(64, 64, 6, 64, 64, 62);
-    gr.addColorStop(0, 'rgba(40,26,16,0.5)');
-    gr.addColorStop(0.7, 'rgba(40,26,16,0.28)');
+    gr.addColorStop(0, 'rgba(40,26,16,0.44)');
+    gr.addColorStop(0.55, 'rgba(40,26,16,0.22)');
     gr.addColorStop(1, 'rgba(40,26,16,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  }, false);
+}
+/* 甲羅のツヤ用の環境マップ（2026-12-23 デザイン適用。SAK-111 要素13 の代替経路）：
+   左上に陽の塊を持つ空のイコイレクタングラー画像を手続き生成し、PMREM 化して
+   カニのマテリアルにだけ載せる。甲羅の「描き込まれたツヤ線」は載せられないため、
+   roughness 低下＋環境反射で「光が当たって見える甲羅」に寄せる */
+let crabEnvTex = null;
+function envEquirectTexture() {
+  const tex = canvasTex(512, 256, (g) => {
+    const gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, '#7fb2dd');
+    gr.addColorStop(0.42, '#cfe9f4');
+    gr.addColorStop(0.58, '#f7e3ba');
+    gr.addColorStop(0.75, '#d9b078');
+    gr.addColorStop(1, '#b98d55');
+    g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+    // 陽の塊（画面左上＝光源方向に合わせる。イコイレクトでは x 25% 付近・上寄り）
+    const sun = g.createRadialGradient(128, 62, 4, 128, 62, 90);
+    sun.addColorStop(0, 'rgba(255,252,235,0.95)');
+    sun.addColorStop(0.35, 'rgba(255,244,200,0.55)');
+    sun.addColorStop(1, 'rgba(255,244,200,0)');
+    g.fillStyle = sun; g.fillRect(0, 0, 512, 256);
+    // 地平の明るい帯（水面・砂の反射の代わり）
+    const hor = g.createLinearGradient(0, 128, 0, 168);
+    hor.addColorStop(0, 'rgba(255,255,255,0)');
+    hor.addColorStop(0.5, 'rgba(255,250,225,0.35)');
+    hor.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = hor; g.fillRect(0, 128, 512, 40);
+  });
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  return tex;
+}
+/* 光だまり（SAK-110 Q7・SAK-111 予行「工夫が要る」）：主役級（大・特大・ボス）の足元にだけ
+   砂が一段明るくなる放射グラデーションを置く。白浮きを避けるため色は砂寄りの暖色で
+   不透明度を絞り、通常個体には置かない */
+function lightPoolTexture() {
+  return canvasTex(128, 128, (g) => {
+    const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(255,238,190,0.85)');
+    gr.addColorStop(0.6, 'rgba(255,238,190,0.38)');
+    gr.addColorStop(1, 'rgba(255,238,190,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   }, false);
 }
@@ -978,8 +1053,20 @@ function makeCrab(kind, opts) {
         o.material.color.copy(redTint);
         redMats.push(o.material);
         if (isGold) { o.material.metalness = 0.6; o.material.roughness = 0.35; }
+        /* 2026-12-23 デザイン適用（SAK-111 要素13・14）：甲羅のツヤは描き込みでは
+           載せられないため、roughness を下げて太陽と環境マップのスペキュラで出す。
+           2階調の読みはライティング＋くすみ機構（updateDull）が担う（従来どおり） */
+        else {
+          o.material.roughness = 0.38;
+          o.material.metalness = 0.05;
+          if (crabEnvTex) { o.material.envMap = crabEnvTex; o.material.envMapIntensity = 0.6; }
+        }
       } else if (isGold && o.material.name === 'Crab_Cream') {
         o.material.color.copy(new THREE.Color(0xffc23d));
+      } else if (o.material.name === 'Crab_Cream' || o.material.name === 'Crab_Dark') {
+        // 腹・暗部も同じ光で受ける（ツヤの付け分け：甲羅より弱く）
+        o.material.roughness = o.material.name === 'Crab_Cream' ? 0.5 : 0.6;
+        if (crabEnvTex) { o.material.envMap = crabEnvTex; o.material.envMapIntensity = 0.35; }
       }
       o.castShadow = true;
       o.userData.crabRoot = group;
@@ -1027,6 +1114,20 @@ function makeCrab(kind, opts) {
   blob.userData.noHit = true; blob.renderOrder = 1;
   group.add(blob);
   group.userData.blob = blob;
+
+  /* 光だまり（2026-12-23 デザイン適用。SAK-110 Q7）：大・特大・ボスの足元にだけ、
+     砂が一段明るくなる放射グラデーションを敷く。通常個体には置かない（節目の格）。
+     blob 影（暗）より下の層に置き、影と光が重なって接地感を作る */
+  if (isBoss || (tierDef && tierDef.id !== 'normal')) {
+    const pool = new THREE.Mesh(
+      new THREE.PlaneGeometry(CRAB_DIMS.w * 1.7, CRAB_DIMS.d * 1.9),
+      new THREE.MeshBasicMaterial({ map: lightPoolTexture(), transparent: true, opacity: 0.5, depthWrite: false })
+    );
+    pool.rotation.x = -Math.PI / 2; pool.position.y = 0.012;
+    pool.userData.noHit = true; pool.renderOrder = 1;
+    group.add(pool);
+    group.userData.lightPool = pool;
+  }
 
   // タップ判定ボックス（§7-3）：レイキャストの対象はこの不可視ボックス1つだけにする。
   // アニメーションで動く21メッシュを直接狙わないので、判定がブレずコストも一定になる。
@@ -1311,18 +1412,27 @@ function buildScene() {
   scene = new THREE.Scene();
   scene.background = skyTexture();
   scene.fog = new THREE.Fog(0xcfe0d8, 36, 85);
+  // 甲羅のツヤ用の環境マップ（カニのマテリアルにだけ載せる。scene.environment にはしない）
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    crabEnvTex = pmrem.fromEquirectangular(envEquirectTexture()).texture;
+    pmrem.dispose();
+  } catch (e) { crabEnvTex = null; }
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
   camera.position.set(0, 5.6, 10.8);
   camera.lookAt(0, 0.3, -0.5);
   camBase = camera.position.clone();
 
-  const sun = new THREE.DirectionalLight(0xfff2d8, 1.2);
-  sun.position.set(6, 11, 6);
+  /* 光源は画面左上に固定（2026-12-23 デザイン適用。SAK-111 要素15／SAK-109 §3.10 の光の規則）。
+     旧 (6, 11, 6) は画面右寄りで、リリー案（左上）とは左右が逆だった。影は右下へ落ちる。
+     影マップは盤面の範囲に絞って解像度を上げ、縁の柔らかさ（PCFSoft）を効かせる */
+  const sun = new THREE.DirectionalLight(0xfff2d8, 1.3);
+  sun.position.set(-6, 11, 6);
   if (!LOW_POWER) {
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -15; sun.shadow.camera.right = 15;
-    sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -12; sun.shadow.camera.right = 12;
+    sun.shadow.camera.top = 12; sun.shadow.camera.bottom = -12;
     sun.shadow.camera.far = 40;
     sun.shadow.bias = -0.002;
   }
@@ -1373,11 +1483,31 @@ function buildScene() {
     new THREE.PlaneGeometry(64, 10),
     new THREE.MeshStandardMaterial({
       map: seaTex, normalMap: seaNormalTex,
-      normalScale: new THREE.Vector2(0.4, 0.4),
-      roughness: 0.32, metalness: 0.08,
+      /* 2026-12-23 デザイン適用：法線を少し強め、roughness を下げて左上の陽の
+         スペキュラが面に乗るようにする（SAK-111 要素4） */
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.26, metalness: 0.08,
     })
   );
   sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.03, -8); scene.add(sea);
+  /* 濡れ砂の帯（2026-12-23 デザイン適用。SAK-111 要素2 の経路①：帯メッシュ＋roughness を
+     下げてツヤを持たせる）。水際（海の手前）に一段暗い帯を敷き、乾いた砂との明暗差を作る。
+     帯の両端は alphaMap で滲ませる。イラストのような滲む境界までは出ない（照合どおり） */
+  const wetAlpha = canvasTex(64, 64, (g) => {
+    const gr = g.createLinearGradient(0, 0, 0, 64);
+    gr.addColorStop(0, '#000');
+    gr.addColorStop(0.35, '#fff');
+    gr.addColorStop(0.75, '#fff');
+    gr.addColorStop(1, '#000');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  }, false);
+  const wetSand = new THREE.Mesh(
+    new THREE.PlaneGeometry(64, 1.7),
+    new THREE.MeshStandardMaterial({ color: 0xd69f58, roughness: 0.3, metalness: 0.05, transparent: true, alphaMap: wetAlpha, depthWrite: false })
+  );
+  wetSand.rotation.x = -Math.PI / 2; wetSand.position.set(0, 0.04, -2.45);
+  wetSand.receiveShadow = true;
+  scene.add(wetSand);
   foamStrip = new THREE.Mesh(
     new THREE.PlaneGeometry(64, 1.1),
     new THREE.MeshBasicMaterial({ map: foamTexture(), transparent: true, depthWrite: false, opacity: 0.85 })
@@ -2240,6 +2370,21 @@ function spawnPopRing(pos, crabW) {
   popRings.push({ mesh: m, life: 0.5, from: w * 0.3, to: w * 0.65 });
   kdStats.pops++; // 検品用カウンタ（?debug=1 で画面表示。SAK-79）
 }
+/* タップの着弾リング（2026-12-23 手触り強化）：倒せなかったタップは爆発が無いため、
+   「当たった場所」の手応えが粒子と数字だけに寄っていた。足元に小さく速い輪を1つ出し、
+   指の下で当たったことを即時に返す。収穫時（爆発＋本輪がある時）には出さない */
+let tapRings = [];
+const tapRingGeo = new THREE.RingGeometry(0.86, 1.0, 32);
+function spawnTapRing(pos, crabW) {
+  const m = new THREE.Mesh(tapRingGeo,
+    new THREE.MeshBasicMaterial({ color: 0xfff6da, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(pos.x, 0.06, pos.z);
+  m.userData.noHit = true;
+  scene.add(m);
+  const w = crabW || CRAB_BASE_WIDTH;
+  tapRings.push({ mesh: m, life: 0.22, dur: 0.22, from: w * 0.42, to: w * 0.72 });
+}
 function addTrauma(v) {
   trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
 }
@@ -2538,6 +2683,7 @@ function applyDamage(crab, dmg, source, depth, showDmg) {
   if (crab.hp > 0) {
     updateDull(crab);
     if (showDmg) {
+      spawnTapRing(crab.group.position, CRAB_DIMS.w * (crab.group.userData.baseScale || 1)); // 着弾リング（手触り強化）
       spawnParticles(pos, 0xe6392b, 9, false);   // 甲羅の欠け粒子（2026-12-19 派手化で増量）
       spawnParticles(pos, 0xdcc08a, 5, false);   // 砂ぼこり（SAK-88 §5.1：削れている逐次フィードバック）
       sfxPop(0);
@@ -3583,15 +3729,29 @@ function hitBounceF(c) {
   if (age >= 0.15) return 1;
   return 1 + 0.15 * Math.sin((age / 0.15) * Math.PI);
 }
+/* ヒットの潰れ（2026-12-23 手触り強化）：均一な拡大（跳ね）だけでは「当たった」感が
+   薄いため、Y方向だけ先に潰してから戻すスカッシュを重ねる。横の跳ね（hitBounceF）と
+   位相をずらし、「叩かれて潰れる→反動で戻る」の順序を作る。0.18秒で完了 */
+function hitSquashF(c) {
+  if (c.hitAt == null) return 1;
+  const age = nowSec() - c.hitAt;
+  if (age >= 0.18) return 1;
+  const p = age / 0.18;
+  return 1 - 0.16 * Math.sin(p * Math.PI) + 0.04 * Math.sin(p * Math.PI * 2) * (1 - p);
+}
 /* 白フラッシュ：叩かれた個体の全マテリアルを 0.15秒だけ白く光らせる（SAK-88 §5.1）。
    甲羅の色（くすみ）は color 側、フラッシュは emissive 側で分けるので競合しない */
 function updateHitFlash(c) {
   const mats = c.group.userData.allMats;
   if (!mats) return;
-  const on = c.hitAt != null && (nowSec() - c.hitAt) < 0.15;
-  if (c.flashOn === on) return;
-  c.flashOn = on;
-  mats.forEach((m) => { if (m.emissive) m.emissive.setRGB(on ? 0.85 : 0, on ? 0.85 : 0, on ? 0.8 : 0); });
+  /* 2026-12-23 手触り強化：フラッシュは点灯／消灯の2値だと「光って止まる」読みになるため、
+     0.15秒でなだらかに減衰させる（当たった瞬間が一番明るく、抜けていく） */
+  const age = c.hitAt == null ? Infinity : nowSec() - c.hitAt;
+  const k = age < 0.15 ? 1 - age / 0.15 : 0;
+  if (k <= 0 && !c.flashOn) return;
+  c.flashOn = k > 0;
+  const v = 0.85 * k;
+  mats.forEach((m) => { if (m.emissive) m.emissive.setRGB(v, v, v * 0.94); });
 }
 
 let lastT = performance.now();
@@ -3750,7 +3910,8 @@ function loop(t) {
     // 毎フレーム掛ける（透視補正は移動で変わるため固定できない）。
     // 金カニは脈動ブロック側で同じ合成をするのでここでは除く
     if (c.kind !== 'gold') {
-      c.group.scale.setScalar(c.group.userData.baseScale * popScaleF(c) * hitBounceF(c) * depthComp(c));
+      const s = c.group.userData.baseScale * popScaleF(c) * hitBounceF(c) * depthComp(c);
+      c.group.scale.set(s, s * hitSquashF(c), s); // Yだけ潰れを重ねる（hitSquashF）
     }
     updateHitFlash(c);
   });
@@ -3799,7 +3960,7 @@ function loop(t) {
         if (c.group.position.z < -1.5 && pct < farMin) farMin = pct;
       });
       const pctTxt = (v) => v === Infinity ? '-' : v.toFixed(1) + '%';
-      kdDebugEl.textContent = 'build I-17+PROTO-D18R2\nphase: ' + phaseLabel +
+      kdDebugEl.textContent = 'build I-17+PROTO-D18R3\nphase: ' + phaseLabel +
         '\nremain: ' + (run && phase === 'run' ? Math.max(0, run.dur - run.t).toFixed(1) : '-') +
         '\ndaily: ' + (run ? (run.daily || '-') + ' / feverNeed ' + feverChainNeed() + ' / crit ' + Math.round(critChance() * 100) + '% / gold ' + (goldChance() * 100).toFixed(1) + '%' : '-') +
         '\nrunDopa: ' + Math.floor(runTotalDopa()) +
@@ -3855,7 +4016,8 @@ function loop(t) {
     }
     if (age >= goldLife()) { c.sinking = nowSec(); return; } // 寿命は金カニの巣で伸びる（§3.4）
     const pulse = 1 + 0.07 * Math.sin(nowSec() * Math.PI * 2 / 0.9); // 脈動（周期0.9秒）
-    c.group.scale.setScalar(c.group.userData.baseScale * pulse * popScaleF(c) * hitBounceF(c) * depthComp(c)); // POPバウンス・ヒットの跳ね・透視補正も合成する（SAK-88）
+    const gs = c.group.userData.baseScale * pulse * popScaleF(c) * hitBounceF(c) * depthComp(c);
+    c.group.scale.set(gs, gs * hitSquashF(c), gs); // POPバウンス・ヒットの跳ね・透視補正も合成する（SAK-88）。Yには潰れも重ねる
     if (age > goldLife() - 2) c.group.visible = Math.floor(nowSec() / 0.15) % 2 === 0; // 残り2秒は0.15秒間隔で点滅
   });
   // 金カニバフの終了通知（§2）：文案待ちの間は出さない
@@ -3907,6 +4069,16 @@ function loop(t) {
     const k = 1 - r.life / 0.5;
     r.mesh.scale.setScalar(r.from + (r.to - r.from) * k);
     r.mesh.material.opacity = 0.9 * (1 - k);
+  }
+
+  // タップの着弾リング：POPの輪より速く・小さく広がって消える（ジオメトリは共有）
+  for (let i = tapRings.length - 1; i >= 0; i--) {
+    const r = tapRings[i];
+    r.life -= rawDt;
+    if (r.life <= 0) { scene.remove(r.mesh); r.mesh.material.dispose(); tapRings.splice(i, 1); continue; }
+    const k = 1 - r.life / r.dur;
+    r.mesh.scale.setScalar(r.from + (r.to - r.from) * k);
+    r.mesh.material.opacity = 0.85 * (1 - k);
   }
 
   for (let i = particles.length - 1; i >= 0; i--) {

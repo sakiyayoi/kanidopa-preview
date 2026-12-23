@@ -3,7 +3,11 @@
    UIの固有色は藍（#1D3557）の文字だけ。金はフィーバーと金カニの時だけ。
    書体は2種まで：見出し＝Yuji Boku（画風Bの看板文字。フェーズ1設計 §4）、本文＝Zen Kaku Gothic New。
    SAK-72：画材はリリー作の画風Bパーツ（assets/parts/）に差し替え。文字・数字は生テキストのまま重ねる。
-   文字は最小14px（注釈でも13pxを割らない）。 */
+   文字は最小14px（注釈でも13pxを割らない）。
+   2026-12-23 文字潰れ監査（本人の指摘「文字潰れてる」）：実測で下限を割り込んでいた箇所を
+   一括で引き上げた。下限は 本文14px／副次情報13.5px／タグ・判子・バッジ類12.5px とする。
+   最大の違反は .bnode-name の 10.5px（SAK-115 で常時表示化した際に下限を割っていた）。
+   実測記録は verify-20261223-design/audit_before.json・audit_after.json */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; padding: 0; height: 100%; }
 body {
@@ -262,7 +266,8 @@ body.in-run #feed {
 #title-flag {
   display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 10px;
   max-width: 100%;
-  background: #1d3557; color: #fffbee;
+  /* 2026-12-23：軸サマリー帯と同じ布の値グラデーション（§3.10 藍の帯） */
+  background: linear-gradient(180deg, #28517f 0%, #1d3557 58%, #142a47 100%); color: #fffbee;
   border-left: 7px solid #54381e;
   padding: 8px 22px 9px 16px;
   box-shadow: 0 3px 0 rgba(43, 28, 16, 0.35);
@@ -477,7 +482,7 @@ body.title-on #hud { display: none; }
   position: absolute; right: 10px; top: 9px;
   width: 46px; height: 46px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 12px; font-weight: 900; color: #c22e22; line-height: 1.15; text-align: center;
+  font-size: 12.5px; font-weight: 900; color: #c22e22; line-height: 1.15; text-align: center;
   transform: rotate(8deg);
   background: url("assets/parts/P11_ink_stamp_frame.png") center / 100% 100% no-repeat;
 }
@@ -540,7 +545,7 @@ body.title-on #hud { display: none; }
   display: inline-block; min-width: 20px; height: 20px; line-height: 20px;
   margin-left: 6px; padding: 0 5px; border-radius: 999px;
   background: #fffbee; color: #1d3557;
-  font-size: 12.5px; font-weight: 900; text-align: center; vertical-align: 2px;
+  font-size: 13px; font-weight: 900; text-align: center; vertical-align: 2px;
 }
 #dex-badge.hidden { display: none; }
 
@@ -548,22 +553,25 @@ body.title-on #hud { display: none; }
 /* 軸サマリー帯：藍の帯に4列。主値は20px太字、数字の仕事はここが担う */
 #axis-summary {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-  background: #1d3557; color: #fffbee;
+  /* 2026-12-23 デザイン適用（SAK-109 §3.10 藍の帯）：ベタ塗りをやめ、布の値グラデーション
+     （上＝やや明るい藍→下＝濃い藍）にして「Webの部品」から「世界の物」へ寄せる */
+  background: linear-gradient(180deg, #28517f 0%, #1d3557 58%, #142a47 100%);
+  color: #fffbee;
   /* I-17：帯の密度を下げる（余白と字を少し詰め、高さ約140px→約120px）。情報量は変えない */
   padding: 7px 8px 8px; margin-bottom: 10px;
 }
 .axis-col { min-width: 0; }
-.axis-name { font-size: 13px; font-weight: 900; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
+.axis-name { font-size: 14px; font-weight: 900; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
 .axis-icon { width: 18px; height: 18px; object-fit: contain; vertical-align: -3px; }
 .axis-done {
-  font-size: 12px; font-weight: 900; color: #1d3557; background: #fffbee;
+  font-size: 12.5px; font-weight: 900; color: #1d3557; background: #fffbee;
   padding: 1px 5px; margin-left: 2px; white-space: nowrap;
 }
 /* I-12：主値は仕様の 20px（§4.6）。旧 nowrap では「タップ 1,234」等が列幅（390pxで約78px）を
    超えて隣の列へはみ出していた。空白で折り返して列の中に収める（数字の途中では割らない）。
    I-13：keep-all で語の途中（「自動」等）では割らず、収まらない時だけ break-word で割る */
-.axis-main { font-size: 18px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
-.axis-sub { font-size: 12.5px; /* SAK-115：副値の可読性（11.5→12.5px） */ font-weight: 700; line-height: 1.3; opacity: 0.92; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-main { font-size: 17.5px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.axis-sub { font-size: 13.5px; /* SAK-115：副値の可読性（11.5→12.5px）。2026-12-23 監査でさらに 13.5px へ */ font-weight: 700; line-height: 1.4; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 /* 盤面（養殖場マップ）：一枚の帳面紙の上に見取り図。左下が水際、右が作業場の土 */
 #board-map {
   position: relative;
@@ -621,10 +629,12 @@ body.title-on #hud { display: none; }
    タップするまで分からなかった。短名＋Lv のチップに替える。地の敷き方は I-12 の
    Lv 表示（ゾーン名札に重なっても読めるクリーム地）を引き継ぐ */
 .bnode-name {
-  position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%);
-  font-size: 10.5px; font-weight: 900; color: #1d3557; white-space: nowrap;
-  background: rgba(255, 251, 238, 0.92); padding: 0 4px; border-radius: 2px;
-  line-height: 1.55;
+  position: absolute; left: 50%; bottom: -19px; transform: translateX(-50%);
+  /* 2026-12-23：10.5px は実機で読めない（監査の最大違反）。13px へ引き上げ、
+     地の不透明度も上げて線や地の色に埋もれないようにする */
+  font-size: 13px; font-weight: 900; color: #1d3557; white-space: nowrap;
+  background: rgba(255, 251, 238, 0.97); padding: 1px 6px; border-radius: 2px;
+  line-height: 1.45;
 }
 .bnode.locked .bnode-name { color: #57503f; }
 /* 詳細パネル：購入ストリップの画材に、名前・Lv・3段表示・購入ボタン */
@@ -646,12 +656,12 @@ body.title-on #hud { display: none; }
 .panel-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-right: 68px; }
 .panel-name { font-size: 20px; font-weight: 900; }
 .panel-lv { font-size: 14px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
-.panel-axis { font-size: 13px; font-weight: 900; color: #1d3557; margin-left: auto; }
+.panel-axis { font-size: 13.5px; font-weight: 900; color: #1d3557; margin-left: auto; }
 .panel-axis .axis-icon { width: 16px; height: 16px; }
-.panel-desc { font-size: 13.5px; font-weight: 500; line-height: 1.45; margin-top: 3px; text-wrap: balance; }
-.panel-step { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
-.panel-locked { font-size: 13.5px; font-weight: 900; line-height: 1.42; margin-top: 5px; color: #a02318; }
-.panel-changes { font-size: 14px; font-weight: 900; line-height: 1.45; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-desc { font-size: 14px; font-weight: 500; line-height: 1.55; margin-top: 3px; text-wrap: balance; }
+.panel-step { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 4px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.panel-locked { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 5px; color: #a02318; }
+.panel-changes { font-size: 14px; font-weight: 900; line-height: 1.5; margin-top: 5px; color: #1d3557; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
 .panel-buy { margin-top: 9px; }
 .panel-place {
   width: 100%; height: 48px; margin-top: 8px;
@@ -709,8 +719,8 @@ body.title-on #hud { display: none; }
    旧 nowrap では 360px 幅で注記が本文幅（約208px）を超えて横にはみ出していた */
 .dex-name { font-size: 20px; font-weight: 900; line-height: 1.3; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 .dex-name.unknown { color: rgba(43, 28, 16, 0.75); }
-.dex-base { font-size: 13px; font-weight: 700; color: #1d3557; }
-.dex-special { font-size: 13px; font-weight: 900; color: #8a5d00; }
+.dex-base { font-size: 13.5px; font-weight: 700; color: #1d3557; }
+.dex-special { font-size: 13.5px; font-weight: 900; color: #8a5d00; }
 .dex-stamps { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; }
 .dex-stamp { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 700; color: rgba(43, 28, 16, 0.65); }
 .dex-stamp.found { color: #2b1c10; font-weight: 900; }
@@ -768,7 +778,7 @@ body.title-on #hud { display: none; }
 .settle-day { font-size: 14px; font-weight: 700; color: #2b1c10; margin: 2px 0 12px; font-variant-numeric: tabular-nums; }
 .settle-order { font-size: 17px; font-weight: 900; color: #2b1c10; line-height: 1.5; overflow-wrap: break-word; }
 .settle-stamp {
-  display: inline-block; font-size: 13px; font-weight: 900; color: #1d3557;
+  display: inline-block; font-size: 13.5px; font-weight: 900; color: #1d3557;
   padding: 7px 9px; transform: rotate(-4deg);
   background: url("assets/parts/P11_ink_stamp_frame.png") center / 100% 100% no-repeat;
 }
@@ -783,13 +793,13 @@ body.title-on #hud { display: none; }
 .settle-name { font-size: 16px; font-weight: 900; min-width: 74px; }
 /* 軸タグ（§3.4）：藍の小札に軸名＋U10 軸アイコン（I-8 で差し込み済み） */
 .settle-axis {
-  flex: none; font-size: 12px; font-weight: 900; color: #fffbee;
-  background: #1d3557; padding: 2px 7px; transform: translateY(-2px);
+  flex: none; font-size: 12.5px; font-weight: 900; color: #fffbee;
+  background: #1d3557; padding: 2px 8px; transform: translateY(-2px);
 }
 .settle-axis-icon { width: 14px; height: 14px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
-.settle-count { font-size: 13px; font-weight: 700; flex: 1 1 110px; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
+.settle-count { font-size: 14px; font-weight: 700; flex: 1 1 110px; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
 .settle-dopa { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; flex: none; }
-.settle-pct { font-size: 13px; font-weight: 900; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+.settle-pct { font-size: 13.5px; font-weight: 900; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .settle-bar { height: 6px; background: url("assets/parts/P12_ratio_track.png") center / 100% 100% no-repeat; margin-top: 3px; }
 .settle-bar span { display: block; height: 100%; background: #1d3557; }
 .settle-bar.top span { background: #d43d24; }
@@ -805,7 +815,7 @@ body.title-on #hud { display: none; }
 .settle-yp { font-size: 32px; font-weight: 900; color: #1d3557; font-variant-numeric: tabular-nums; }
 /* 発見の承認の藍の印（§4.5） */
 .settle-dex-mark {
-  display: inline-block; font-size: 12px; font-weight: 900; color: #fffbee;
+  display: inline-block; font-size: 12.5px; font-weight: 900; color: #fffbee;
   background: #1d3557; padding: 2px 7px; margin-right: 6px; transform: rotate(-3deg);
 }
 .settle-best { font-size: 15px; font-weight: 900; color: #2b1c10; margin-top: 10px; font-variant-numeric: tabular-nums; }
@@ -830,7 +840,7 @@ body.title-on #hud { display: none; }
   transform: translateX(-50%);
   filter: drop-shadow(0 2px 2px rgba(43, 28, 16, 0.35));
 }
-.place-note { font-size: 13px; font-weight: 700; color: #2b1c10; line-height: 1.5; margin-top: 6px; text-wrap: balance; }
+.place-note { font-size: 13.5px; font-weight: 700; color: #2b1c10; line-height: 1.55; margin-top: 6px; text-wrap: balance; }
 
 /* ---------- S5 配置の本式化（I-11・§4.7）：候補→効果比較→確定の3段 ---------- */
 /* 対象（湧き水／巣）の切り替え */
@@ -843,20 +853,20 @@ body.title-on #hud { display: none; }
 }
 .place-sel-btn.active { background-image: url("assets/parts/P04_location_pressed.png"); color: #1d3557; }
 .place-sel-btn:disabled { opacity: 0.55; cursor: default; }
-.place-sel-note { display: block; font-size: 12px; font-weight: 700; margin-top: 2px; }
+.place-sel-note { display: block; font-size: 12.5px; font-weight: 700; margin-top: 2px; }
 /* 見取り図のピン：「いま」は素のマーカー、「候補」は藍の札つきで区別する */
 .place-pin { position: absolute; top: 24%; transform: translateX(-50%); text-align: center; pointer-events: none; }
 .place-pin .place-marker { position: static; transform: none; display: block; margin: 0 auto; }
 .place-pin-label {
   display: inline-block; margin-top: 1px; padding: 1px 7px;
-  font-size: 12px; font-weight: 900; color: #2b1c10;
+  font-size: 12.5px; font-weight: 900; color: #2b1c10;
   background: rgba(255, 251, 238, 0.92); border: 1.5px solid rgba(43, 28, 16, 0.55);
 }
 .place-pin.cand .place-marker { opacity: 0.85; }
 .place-pin.cand .place-pin-label { background: #1d3557; color: #fffbee; border-color: #1d3557; }
 /* 地点ボタン：現在地と候補を文字でも示す */
 .place-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
-.place-btn-tag { font-size: 12px; font-weight: 900; color: #1d3557; }
+.place-btn-tag { font-size: 12.5px; font-weight: 900; color: #1d3557; }
 .place-btn.cand { outline: 3px solid #1d3557; outline-offset: -3px; }
 /* 効果比較：前→後の数字だけを並べる */
 .place-cmp {
@@ -918,6 +928,23 @@ body.title-on #hud { display: none; }
 }
 .prestige-block-title { font-size: 16px; font-weight: 900; margin-bottom: 2px; }
 .prestige-gain { font-size: 32px; font-weight: 900; color: #1d3557; margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 2026-12-23 手触り強化：ボタンの押し心地 ----------
+   画の差し替え（:active の pressed 画）だけでは「押した」感が弱いため、
+   押下中はごく小さく沈ませる。変形はボタン自身だけに掛け、札の傾き（.tag の
+   rotate）やチップのセンタリング（transform 使用中）には掛けない */
+#btn-title-start, #btn-title-board, #sheet-open, #sheet-close,
+.tag-btn, .tag-buy, .panel-place, .place-btn, .place-sel-btn,
+#btn-place-back, #btn-prestige-back, .sheet-tab {
+  transition: transform 0.06s ease-out;
+}
+#btn-title-start:active, #btn-title-board:active, #sheet-close:active,
+.tag-btn:active, .tag-buy:active, .panel-place:active, .place-btn:active, .place-sel-btn:active,
+#btn-place-back:active, #btn-prestige-back:active, .sheet-tab:active {
+  transform: scale(0.97);
+}
+/* 暖簾ボタンはセンタリングに transform を使っているため、沈み込みと合成する */
+#sheet-open:active { transform: translateX(-50%) scale(0.97); }
 .prestige-mult { font-size: 16px; font-weight: 900; color: #2b1c10; line-height: 1.6; font-variant-numeric: tabular-nums; }
 #prestige-body .tag-btn { margin-top: 10px; }
 #prestige-body .prestige-do { background-image: url("assets/parts/P04_primary.png"); }
