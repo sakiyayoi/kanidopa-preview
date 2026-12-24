@@ -72,9 +72,14 @@ var renderDex = () => {};
 var refreshDexBadge = () => {};
 var updateUI = () => {};
 function nowSec() { return performance.now() / 1000; }
-const SAVE_KEY = 'kanidopa-session-save-v3';
+const SAVE_KEY = 'kanidopa-session-save-v4';
+const V3_SAVE_KEY = 'kanidopa-session-save-v3';
+const V3_BACKUP_KEY = 'kanidopa-session-save-v3-backup';
 const V2_SAVE_KEY = 'kanidopa-session-save-v2';
 const V2_BACKUP_KEY = 'kanidopa-session-save-v2-backup';
+var applyMilestones = () => 0;
+var renderLayerShop = () => {}; // SAK-118：事務所のレイヤー表示はこのハーネスの対象外
+var renderPromoteArea = () => {}; // SAK-118：マイルストーン付与はこのハーネスの対象外（別途 sak118 ハーネスで検証）
 `;
 code += cut('const UNITS', '// ================= 設定'); // コアモデル（転生石の式・配置で変わる式を含む）
 code += cut('/* ================= スポーンディレクター', '/* POP（湧き）演出'); // 補充間隔・シート遷移・タイトル
@@ -106,12 +111,12 @@ function freshState() { S = A.defaultState(); A.setS(S); return S; }
 /* ---- 1. 転生石の算定（§3.9）：floor( sqrt( 累計ドパ ÷ 100,000 ) ) ---- */
 freshState();
 const stoneCases = [[0, 0], [99999, 0], [100000, 1], [399999, 1], [400000, 2], [899999, 2], [900000, 3], [1000000, 3], [2500000, 5]];
-stoneCases.forEach(([dopa, want]) => { S.totalDopa = dopa; eq(A.prestigeStoneTotal(), want, '転生石の総数（累計ドパ ' + dopa + '）'); });
+stoneCases.forEach(([dopa, want]) => { S.totalDopa = dopa; S.layerInner.dopa = dopa; eq(A.prestigeStoneTotal(), want, '転生石の総数（レイヤー内累計ドパ ' + dopa + '。算定基礎は台帳分離で layerInner へ）'); });
 // 増分（実行条件と受け取り数）：保有石を引いた分だけ
-S.totalDopa = 400000; S.stones = 1; eq(A.prestigeGain(), 1, '増分（保有1・式の値2）');
+S.totalDopa = 400000; S.layerInner.dopa = 400000; S.stones = 1; eq(A.prestigeGain(), 1, '増分（保有1・式の値2）');
 S.stones = 2; eq(A.prestigeGain(), 0, '増分（保有2・式の値2）');
-S.stones = 0; S.totalDopa = 100000; eq(A.prestigeGain(), 1, '増分（保有0・式の値1）');
-S.totalDopa = 99999; eq(A.prestigeGain(), 0, '増分（式の値0）');
+S.stones = 0; S.totalDopa = 100000; S.layerInner.dopa = 100000; eq(A.prestigeGain(), 1, '増分（保有0・式の値1）');
+S.totalDopa = 99999; S.layerInner.dopa = 99999; eq(A.prestigeGain(), 0, '増分（式の値0）');
 
 /* ---- 2. S5 配置の効果比較（§4.7）：置き場所で変わる数字が実式と一致する ---- */
 freshState();
@@ -141,11 +146,15 @@ eq(nestCenter[1].text, '16秒', '効果比較（金カニ寿命・中央）');
 eq(A.PLACE_DEFS.length, 2, '配置対象は2種（湧き水・巣）');
 
 /* ---- 3. 記録リセット：消去範囲（§5.2）と、確認なしに走らないこと ---- */
+store['kanidopa-session-save-v4'] = 'w';
 store['kanidopa-session-save-v3'] = 'x';
+store['kanidopa-session-save-v3-backup'] = 'x2';
 store['kanidopa-session-save-v2'] = 'y';
 store['kanidopa-session-save-v2-backup'] = 'z';
 A.wipeGame();
+eq(store['kanidopa-session-save-v4'], undefined, '全消去で v4 が消える');
 eq(store['kanidopa-session-save-v3'], undefined, '全消去で v3 が消える');
+eq(store['kanidopa-session-save-v3-backup'], undefined, '全消去で v3 バックアップが消える');
 eq(store['kanidopa-session-save-v2'], undefined, '全消去で v2 が消える（残ると移行で復活するため）');
 eq(store['kanidopa-session-save-v2-backup'], undefined, '全消去でバックアップが消える');
 // ボタンの配線：2回押しの武装（確認）を経て初めて wipeGame が呼ばれる構造か、実ソースで確認する
@@ -158,7 +167,7 @@ ok(wipeHandler.indexOf('本当に消しますか') >= 0, '記録リセットの�
 
 /* ---- 4. S9 のれん分けの実行（§3.9・§5.3）：リセット範囲と永続項目の保持 ---- */
 freshState();
-S.totalDopa = 400000; S.stones = 1;
+S.totalDopa = 400000; S.layerInner.dopa = 400000; S.stones = 1;
 S.money = 12345; S.rank = 7;
 S.scale = 4; S.totalHarvest = 5000; S.runCount = 30;
 S.board.power = 3; S.board.spring = 2;

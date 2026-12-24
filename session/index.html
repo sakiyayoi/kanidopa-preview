@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Yuji+Boku&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=86">
+<link rel="stylesheet" href="style.css?v=90">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -74,6 +74,7 @@
       <button class="sheet-tab" data-tab="dex" type="button">図鑑<span id="dex-badge" class="hidden"></span></button>
       <button class="sheet-tab" data-tab="ach" type="button">実績</button>
       <button class="sheet-tab" data-tab="office" type="button">事務所</button>
+      <button class="sheet-tab" data-tab="rank" type="button">ランキング</button>
     </nav>
     <div id="sheet-body">
       <section class="tab-page" id="tab-settle">
@@ -112,6 +113,9 @@
              のれん分けの入口は、前提（受け取れる転生石1以上）に届いていない時は出さない -->
         <div id="office-main">
           <div id="office-summary"></div>
+          <!-- レイヤー通貨・火力恒常・質的変化の購入と、レイヤー昇格の入口（SAK-116 T-08〜T-11） -->
+          <div id="office-layer"></div>
+          <div id="promote-area"></div>
           <div class="tag-row" id="prestige-row">
             <button id="btn-prestige" class="tag-btn" type="button">のれん分け（転生）</button>
             <div class="tag-note" id="prestige-note"></div>
@@ -139,6 +143,10 @@
           <button id="btn-prestige-back" type="button">事務所に戻る</button>
           <div id="prestige-body"></div>
         </div>
+      </section>
+      <section class="tab-page hidden" id="tab-rank">
+        <!-- S10 ランキング（SAK-109 §3.11）：レイヤー部門別の最高ラン内ドパ。実績（S7）には混ぜない -->
+        <div id="ranking-body"></div>
       </section>
     </div>
     <!-- 精算のボタンはシート下部に固定（UI整理 §2.4）。中身は renderSettlement が差し込む -->

@@ -29,7 +29,7 @@ code += cut('function effectParts(', '/* 配置（§4.7 S5）'); // 表示計算
 
 eval(code + `
 global.__api = { RUN_BASE_BY_STAGE, REFILL_STAGE_MULT, REFILL_BASE, REFILL_FLOOR,
-  runBaseDuration, runDuration, orderTarget, refillStageMult, refillIntervalFor, refillInterval,
+  runBaseDuration, runDuration, orderTargetCount, orderTargetDopa, orderTargetChain, overallRank, refillStageMult, refillIntervalFor, refillInterval,
   effectParts, derivedStats, nodeLv, defaultState,
   setS: (s) => { S = s; }, getS: () => S };
 `);
@@ -58,13 +58,29 @@ eq(A.runDuration(), 30, '段階1・営業時間Lv5 で 30秒');
 freshState(); S.scale = 3; S.board.hours = 2;
 eq(A.runDuration(), 34, '段階3・営業時間Lv2 で 34秒');
 
-/* ---- 2. 匹数注文の基礎値：13／31／70／134／190（§3.8・SAK-94 §5.2） ---- */
+/* ---- 2. 注文3種の統合式（SAK-116 §5。種別ランク分離 B＋B2＋SAK-100／106 確定値） ---- */
+// 匹数：round(原基礎値×時間比) ＋ round(1.5×(匹数ランク−1)) → ランク1で 13／28／60／137／175
 for (let st = 1; st <= 5; st++) {
-  freshState(); S.scale = st; S.rank = 1;
-  eq(A.orderTarget(), [13, 31, 70, 134, 190][st - 1], '段階' + st + '・ランク1 の匹数注文');
+  freshState(); S.scale = st;
+  eq(A.orderTargetCount(), [13, 28, 60, 137, 175][st - 1], '段階' + st + '・匹数ランク1 の匹数注文');
 }
-freshState(); S.scale = 2; S.rank = 6;
-eq(A.orderTarget(), 31 + 5, 'ランク成長分は従来どおり +（ランク−1）');
+freshState(); S.scale = 2; S.rankByType.count = 6;
+eq(A.orderTargetCount(), 28 + 8, '匹数ランク加算は round(1.5×(ランク−1))（ランク6で +8）');
+// ドパ：原基礎値×時間比×段階スケール×(1＋0.04×(ランク−1))、丸めは最後に1回
+freshState(); S.scale = 1;
+eq(A.orderTargetDopa(), 44, '段階1・ドパランク1 のドパ注文（110×0.5×0.8）');
+freshState(); S.scale = 5;
+eq(A.orderTargetDopa(), 414000, '段階5・ドパランク1 のドパ注文（180000×1.0×2.3）');
+freshState(); S.scale = 4; S.rankByType.dopa = 11;
+eq(A.orderTargetDopa(), Math.round(42000 * 0.875 * 1.05 * 1.4), '段階4・ドパランク11 のドパ注文');
+// 連鎖：max(3, round(min(10＋floor(ランク÷3), 21) × 段階倍率（sim系）))
+freshState(); S.scale = 1;
+eq(A.orderTargetChain(), 6, '段階1・連鎖ランク1 の連鎖注文（10×0.6）');
+freshState(); S.scale = 4; S.rankByType.chain = 7;
+eq(A.orderTargetChain(), 15, '段階4・連鎖ランク7 の連鎖注文（12×1.25）');
+// 全体ゲートは3種ランクの最大値
+freshState(); S.rankByType = { count: 2, dopa: 5, chain: 3 };
+eq(A.overallRank(), 5, '全体ゲート＝種別ランクの最大値');
 
 /* ---- 3. 補充間隔の段階倍率：×0.75／0.875／1／1／1（§3.2・SAK-94 §5.3） ---- */
 eq(A.REFILL_STAGE_MULT.join('/'), '0.75/0.875/1/1/1', '補充の段階倍率テーブル');

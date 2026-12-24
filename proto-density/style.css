@@ -552,7 +552,9 @@ body.title-on #hud { display: none; }
 /* ---------- S4 ノードボード（§4.6・デザイン画像 S4） ---------- */
 /* 軸サマリー帯：藍の帯に4列。主値は20px太字、数字の仕事はここが担う */
 #axis-summary {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  /* 列幅配分（SAK-118）：収集列の主値「図鑑 ○／20」は4列均等では列幅が足りず
+     「／」の直後で折れていた。情報量の多い列（火力・収集）を広げ、均等割りをやめる */
+  display: grid; grid-template-columns: 0.9fr 1.08fr 0.95fr 1.22fr; gap: 6px;
   /* 2026-12-23 デザイン適用（SAK-109 §3.10 藍の帯）：ベタ塗りをやめ、布の値グラデーション
      （上＝やや明るい藍→下＝濃い藍）にして「Webの部品」から「世界の物」へ寄せる */
   background: linear-gradient(180deg, #28517f 0%, #1d3557 58%, #142a47 100%);
@@ -641,6 +643,10 @@ body.title-on #hud { display: none; }
 #node-panel {
   width: min(358px, 100%); margin: 0 auto;
   min-height: 148px;
+  /* SAK-118：シート本文をスクロールしてもパネルが下端に留まり、購入ボタンが
+     視界から消えないようにする（開いた直後の自動スクロールと併せて使う） */
+  position: sticky; bottom: 6px; z-index: 5;
+  box-shadow: 0 -8px 20px rgba(20, 30, 50, 0.20);
   /* I-14：P14 の画は「帯」であり、クリーム地は画の上の約半分（縦 5〜49%）だけ。
      100% 100% でパネル全体に伸ばすと、②サマリー行や購入後の結果行が帯の下端より下に出て、
      板地の上に直接表示されて読めなかった。帯は本来の比率のまま上部に置き（100% auto）、
@@ -949,3 +955,24 @@ body.title-on #hud { display: none; }
 #prestige-body .tag-btn { margin-top: 10px; }
 #prestige-body .prestige-do { background-image: url("assets/parts/P04_primary.png"); }
 #prestige-body .prestige-do:active { background-image: url("assets/parts/P04_primary_pressed.png"); }
+
+/* ---------- レイヤー通貨・昇格・ランキング（SAK-118） ---------- */
+#office-layer, #promote-area { margin-top: 14px; }
+.layer-shop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.layer-shop .tag-btn:disabled { opacity: 0.45; }
+.promote-conds { font-size: 14px; font-weight: 700; line-height: 1.7; margin: 6px 0 10px; }
+#promote-area .tag-btn:disabled { opacity: 0.45; }
+.rank-dept { display: flex; gap: 8px; margin-bottom: 10px; }
+.rank-dept-btn {
+  min-height: 44px; padding: 8px 18px; font-family: inherit; font-size: 15px; font-weight: 900;
+  color: #1d3557; background: #fffbee; border: 2px solid #1d3557; border-radius: 4px; cursor: pointer;
+}
+.rank-dept-btn.active { background: #1d3557; color: #fffbee; }
+.rank-mine { font-size: 17px; font-weight: 900; color: #1d3557; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.rank-note { font-size: 14px; font-weight: 500; line-height: 1.6; margin: 8px 0; }
+.rank-row {
+  display: flex; justify-content: space-between; gap: 10px; align-items: baseline;
+  font-size: 15px; font-weight: 700; padding: 7px 4px; border-bottom: 1px solid rgba(29, 53, 87, 0.25);
+  font-variant-numeric: tabular-nums;
+}
+.settle-share { display: flex; gap: 8px; margin: 8px 0; }
