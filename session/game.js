@@ -1819,6 +1819,12 @@ function nowSec() { return performance.now() / 1000; }
    1ラン＝屋台の1営業日。ラン中は phase='run'、精算・ボードの間は phase='settle'。
    転生（のれん分け）は SAK-82 §3.9 の式で I-11 に実装済み（S8 事務所／S9 確認） */
 const KD_FAST = new URLSearchParams(location.search).has('fast'); // ?fast=1：ラン時間を1/4にして検品を速く回す（通常プレイには影響しない）
+/* 判断5・7の比較用トグル（2026-12-26。SAK-116 の判断材料づくり）：
+   ?bigbar=band＝大物バーを TT2 型の上部固定帯にする（対象の選び方は現行と同じ。
+   既定は現行の頭上追随バー）。?ring=tap＝連鎖範囲の破線リングをタップ直後だけ出す
+   （判断7の推奨案②。既定は出さない）。どちらもパラメータなしでは挙動が変わらない */
+const KD_BIGBAR_BAND = new URLSearchParams(location.search).get('bigbar') === 'band';
+const KD_RING_TAP = new URLSearchParams(location.search).get('ring') === 'tap';
 let phase = 'settle';
 let run = null;         // ラン中の状態（§2.3：毎ラン初期化される）
 let lastSummary = null; // 直近の精算内容（シートを開き直した時に見返すため）
@@ -1889,6 +1895,40 @@ if (typeof KD_DEBUG !== 'undefined' && KD_DEBUG) {
     bands: { ...protoBandCount },
     positions: crabs.map((c) => ({ x: +c.group.position.x.toFixed(2), z: +c.group.position.z.toFixed(2), tier: c.tier ? c.tier.id : '?', kind: c.kind })),
   });
+}
+
+/* 比較撮影用フック（?compare=1 の時だけ公開。判断5・7の実画面比較用、2026-12-26）：
+   大物の出現・収穫・タップを実経路（spawnCrab／hitCrab）で再現し、表示状態を返す。
+   ?debug=1 のオーバーレイは出ないので、クリーンなスクショ撮影に使える */
+if (new URLSearchParams(location.search).has('compare')) {
+  window.__kdCompare = {
+    spawnBig: () => spawnCrab('normal', { bigKind: 'big', point: { x: 0.4, z: 0.2 } }),
+    harvestN: (n) => {
+      let done = 0;
+      for (const c of [...crabs]) {
+        if (run && run.poppedRun >= n) break;
+        if (c.sinking) continue;
+        hitCrab(c, false); done++;
+        if (done > 8) break;
+      }
+      return run ? run.poppedRun : -1;
+    },
+    hitNormal: () => {
+      const c = crabs.find((x) => !x.sinking && !x.bigKind) || crabs[0];
+      if (!c) return false;
+      hitCrab(c, false); return true;
+    },
+    ringHints: () => chainRingHints.length,
+    pill: () => document.getElementById('order-pill').textContent,
+    bossBar: () => {
+      const e = document.getElementById('boss-bar');
+      const r = e.getBoundingClientRect();
+      return { hidden: e.classList.contains('hidden'), band: e.classList.contains('band-mode'),
+               top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width),
+               name: document.getElementById('boss-name').textContent,
+               time: document.getElementById('boss-time').textContent };
+    },
+  };
 }
 
 /* 最低キープ（§3.2）：開店（正規化0〜3秒）は全段階共通で5（SAK-88 §4.4）。
@@ -2696,6 +2736,31 @@ function spawnTapRing(pos, crabW) {
   const w = crabW || CRAB_BASE_WIDTH;
   tapRings.push({ mesh: m, life: 0.22, dur: 0.22, from: w * 0.42, to: w * 0.72 });
 }
+/* 連鎖範囲の破線リング（判断7・推奨案②の試作。?ring=tap の時だけ出す）：
+   タップした個体の足元に、その個体の連鎖半径（chainRadiusFor）の破線の輪を出し、
+   約0.8秒でフェードして消す。「どこまで届くか」の欠けだけを埋め、常駐情報は増やさない。
+   常時表示はしない（18匹密度と「ごちゃつき」指摘との兼ね合い。SAK-116 判断7）。
+   既定（パラメータなし）では spawn 側の分岐で何も起きない */
+let chainRingHints = [];
+const CHAIN_RING_DUR = 0.8;
+function spawnChainRingHint(crab) {
+  if (!KD_RING_TAP || !scene) return;
+  const r = chainRadiusFor(crab);
+  const pos = crab.group.position;
+  const mat = new THREE.MeshBasicMaterial({ color: 0xfff6da, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false });
+  const grp = new THREE.Group();
+  const N = 16;
+  for (let i = 0; i < N; i++) {
+    const seg = new THREE.Mesh(
+      new THREE.RingGeometry(0.93, 1.0, 3, 1, (i / N) * Math.PI * 2, (Math.PI * 2 / N) * 0.55), mat);
+    seg.rotation.x = -Math.PI / 2;
+    grp.add(seg);
+  }
+  grp.position.set(pos.x, 0.065, pos.z);
+  grp.scale.setScalar(r);
+  scene.add(grp);
+  chainRingHints.push({ grp, mat, life: CHAIN_RING_DUR, dur: CHAIN_RING_DUR });
+}
 function addTrauma(v) {
   trauma = Math.min(1, trauma + v * (settings.shakeWeak ? 0.4 : 1));
 }
@@ -3012,6 +3077,7 @@ function applyDamage(crab, dmg, source, depth, showDmg) {
 }
 /* タップの入口：タップダメージ（会心はそのヒットのダメージ ×5） */
 function hitCrab(crab, isCrit) {
+  spawnChainRingHint(crab); // 判断7の試作（?ring=tap のみ。既定では何も起きない）
   applyDamage(crab, tapDamage() * (isCrit ? critMult() : 1), isCrit ? 'crit' : 'tap', 0, true);
 }
 /* 収穫：収穫されたカニは爆発し、連鎖半径内の全個体へ爆発ダメージを与える */
@@ -3735,9 +3801,13 @@ function updateUI() {
     if (runPhaseName() === 'last') {
       pill.textContent = 'ラストオーダー あと' + remain + '秒';
     } else {
-      if (run.order.type === 'dopa') pill.innerHTML = '注文 あと<span class="pill-num">' + fmtInt(Math.max(0, run.order.target - Math.floor(runTotalDopa()))) + '</span>ドパ ／ あと' + remain + '秒';
+      /* 判断4-a（SAK-116。2026-12-26 実装）：残量だけでなく現在値/絶対値の対比を常駐させる
+         （Bonfire 型。S1モックの「カニ あと6匹 7/13匹」の形）。連鎖注文は元から
+         最大連鎖／目標の対比形なので変更なし。規模進捗の常駐（判断4-b）は決定6
+         （規模進捗は S1 に常駐させない）の変更そのものなので入れていない */
+      if (run.order.type === 'dopa') pill.innerHTML = '注文 あと<span class="pill-num">' + fmtInt(Math.max(0, run.order.target - Math.floor(runTotalDopa()))) + '</span>ドパ <span class="pill-sub">' + fmtInt(Math.floor(runTotalDopa())) + '/' + fmtInt(run.order.target) + '</span> ／ あと' + remain + '秒';
       else if (run.order.type === 'chain') pill.innerHTML = '注文 最大<span class="pill-num">' + fmtInt(run.maxChain) + '</span>連鎖（目標 ' + fmtInt(run.order.target) + '）／ あと' + remain + '秒';
-      else pill.innerHTML = '注文 あと<span class="pill-num">' + Math.max(0, run.order.target - run.poppedRun) + '</span>匹 ／ あと' + remain + '秒';
+      else pill.innerHTML = '注文 あと<span class="pill-num">' + Math.max(0, run.order.target - run.poppedRun) + '</span>匹 <span class="pill-sub">' + run.poppedRun + '/' + run.order.target + '匹</span> ／ あと' + remain + '秒';
     }
   } else {
     pill.classList.add('hidden');
@@ -4280,13 +4350,22 @@ function updateBossBar() {
     }
   }
   if (!barTarget) { el.classList.add('hidden'); return; }
-  // バーの足元は対象の実寸の頭上に置く（大型化で個体の高さが変わるため固定値にしない）
-  const topY = (CRAB_DIMS.foot + CRAB_DIMS.h) * barTarget.group.scale.y + 0.15;
-  const sp = worldToScreen(barTarget.group.position, topY);
-  if (!sp) { el.classList.add('hidden'); return; }
-  el.classList.remove('hidden');
-  el.style.left = sp.x + 'px';
-  el.style.top = sp.y + 'px';
+  if (KD_BIGBAR_BAND) {
+    /* 判断5の比較用トグル（?bigbar=band）：対象の選び方と中身（名前・HPバー・残HP）は
+       現行と同じまま、置き場所だけ TT2 型の上部固定帯にする（.band-mode が位置を固定）。
+       既定（パラメータなし）は現行の頭上追随バーのまま */
+    el.classList.add('band-mode');
+    el.classList.remove('hidden');
+  } else {
+    el.classList.remove('band-mode');
+    // バーの足元は対象の実寸の頭上に置く（大型化で個体の高さが変わるため固定値にしない）
+    const topY = (CRAB_DIMS.foot + CRAB_DIMS.h) * barTarget.group.scale.y + 0.15;
+    const sp = worldToScreen(barTarget.group.position, topY);
+    if (!sp) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.style.left = sp.x + 'px';
+    el.style.top = sp.y + 'px';
+  }
   document.getElementById('boss-hp-fill').style.width =
     Math.max(0, Math.min(100, (barTarget.hp / barTarget.maxHp) * 100)) + '%';
   if (barTarget.boss) {
@@ -4663,6 +4742,19 @@ function loop(t) {
     const k = 1 - r.life / r.dur;
     r.mesh.scale.setScalar(r.from + (r.to - r.from) * k);
     r.mesh.material.opacity = 0.85 * (1 - k);
+  }
+
+  // 連鎖範囲の破線リング（判断7試作・?ring=tap のみ）：大きさは固定で、透明度だけフェードする
+  for (let i = chainRingHints.length - 1; i >= 0; i--) {
+    const h = chainRingHints[i];
+    h.life -= rawDt;
+    if (h.life <= 0) {
+      scene.remove(h.grp);
+      h.grp.children.forEach((s) => s.geometry.dispose());
+      h.mat.dispose();
+      chainRingHints.splice(i, 1); continue;
+    }
+    h.mat.opacity = 0.95 * (h.life / h.dur);
   }
 
   for (let i = particles.length - 1; i >= 0; i--) {

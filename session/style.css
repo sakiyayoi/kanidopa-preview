@@ -84,6 +84,8 @@ body {
 }
 /* 残り匹数だけ 20px に格上げ（SAK-88 §5.1） */
 #order-pill .pill-num { font-size: 20px; }
+/* 現在値/絶対値の対比（判断4-a）：主役は残量のまま、対比は副次として小さく添える */
+#order-pill .pill-sub { font-size: 13px; font-weight: 700; opacity: 0.78; }
 #order-pill.hidden { display: none; }
 
 /* ---------- シート・専用画面の表示中は裏側を止める（UI整理 §4.3） ---------- */
@@ -153,6 +155,13 @@ body.fever-on #stage-wrap {
   padding: 7px 16px 9px;
 }
 #boss-bar.hidden { display: none; }
+/* 判断5の比較用（?bigbar=band の時だけ付く）：TT2 型の上部固定帯。
+   頭上追随の transform（-50%,-100%）を打ち消し、画面上部の中央に固定する */
+#boss-bar.band-mode {
+  left: 50%; top: calc(64px + env(safe-area-inset-top));
+  transform: translate(-50%, 0);
+  width: 250px;
+}
 #boss-hp-track {
   display: block; height: 10px; margin: 3px 0;
   background: rgba(29, 53, 87, 0.35);

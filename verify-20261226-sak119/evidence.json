@@ -1,0 +1,27 @@
+{
+  "log": {
+    "popped": 0,
+    "pill_count": "注文 あと44ドパ 0/44 ／ あと20秒",
+    "bossbar_default": {
+      "hidden": false,
+      "band": false,
+      "top": 349,
+      "left": 110,
+      "width": 190,
+      "name": "アカガニ",
+      "time": "HP 40 / 40"
+    },
+    "ring_off_hints": 0,
+    "bossbar_band": {
+      "hidden": false,
+      "band": true,
+      "top": 64,
+      "left": 70,
+      "width": 250,
+      "name": "ヒメガニ",
+      "time": "HP 20 / 20"
+    },
+    "ring_on_hints": 1
+  },
+  "errors": []
+}
